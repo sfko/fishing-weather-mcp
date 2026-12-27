@@ -37,10 +37,10 @@ An MCP server that provides weather, wind, wave, sea surface temperature, and ti
   - Tide name, moon age, high/low tide times, sunrise/sunset
   - Hourly tide level, 1-hour change, and state
 - **Analysis & Ranking**
-  - Comfort rating (4 levels: `良好` / `普通` / `注意` / `危険`)
+  - Comfort rating (`良好` / `普通` / `注意` / `危険`) evaluated from wind, waves, and precipitation probability
     - Sunrise/sunset-aligned 6 time windows (`深夜` / `朝マヅメ` / `午前` / `午後` / `夕マヅメ` / `夜`)
-    - Calmest window detection (based on comfort, wind, waves, and precipitation probability)
-  - Spot comparison ranking — `compare_fishing_spots`
+    - Most comfortable window detection
+  - Multi-spot comfort comparison — `compare_fishing_spots`
 
 ## Built-in Fishing Spots (28 Presets / `data/spots.json`)
 
@@ -105,7 +105,7 @@ You can add or replace spots using environment variables:
   "mcpServers": {
     "fishing-weather": {
       "command": "npx",
-      "args": ["-y", "github:sfko/fishing-weather-mcp"]
+      "args": ["-y", "fishing-weather-mcp"]
     }
   }
 }

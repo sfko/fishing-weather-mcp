@@ -1,13 +1,31 @@
 {
   "name": "fishing-weather-mcp",
   "version": "1.0.0",
-  "description": "MCP server providing weather, wind, wave, and tide conditions for Kanto fishing spots (stdio default, optional Streamable HTTP).",
+  "description": "MCP server that provides weather, wind, wave, sea surface temperature, and tide conditions for major saltwater fishing spots in the Kanto region of Japan.",
   "license": "MIT",
   "author": "sfko (https://github.com/sfko)",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
     "fishing-weather-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "data"
+  ],
+  "keywords": [
+    "mcp",
+    "fishing",
+    "weather",
+    "tide"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sfko/fishing-weather-mcp.git"
+  },
+  "homepage": "https://github.com/sfko/fishing-weather-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/sfko/fishing-weather-mcp/issues"
   },
   "scripts": {
     "build": "tsc",
@@ -21,7 +39,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "express": "^5.1.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.1",

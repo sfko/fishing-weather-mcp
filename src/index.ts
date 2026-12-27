@@ -533,7 +533,7 @@ function buildTimeWindows(
       events: best.events,
       reason:
         parts.length > 0
-          ? `${parts.join("・")}で最も穏やかな時間帯です。`
+          ? `${parts.join("・")}で最も快適な時間帯です。`
           : "最も条件が良い時間帯です。",
     };
   }
