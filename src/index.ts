@@ -1,0 +1,605 @@
+import express, { type Request, type Response } from "express";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+
+const API_TIMEOUT_MS = 10_000;
+const PORT = Number(process.env.PORT) || 3000;
+const TARGET_HOURS = [4, 7, 10, 13, 16, 19, 21] as const;
+
+interface FishingSpot {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  pc: number;
+  hc: number;
+}
+
+const SPOTS = {
+  wakasu: {
+    id: "wakasu",
+    name: "若洲海浜公園",
+    lat: 35.6203,
+    lon: 139.8375,
+    pc: 13,
+    hc: 3,
+  },
+  toyosu: {
+    id: "toyosu",
+    name: "豊洲ぐるり公園",
+    lat: 35.6433,
+    lon: 139.7805,
+    pc: 13,
+    hc: 3,
+  },
+  harumi: {
+    id: "harumi",
+    name: "晴海",
+    lat: 35.6495,
+    lon: 139.7712,
+    pc: 13,
+    hc: 3,
+  },
+  kemigawahama: {
+    id: "kemigawahama",
+    name: "検見川浜突堤",
+    lat: 35.6211,
+    lon: 140.0338,
+    pc: 12,
+    hc: 7,
+  },
+} as const satisfies Record<string, FishingSpot>;
+
+type SpotId = keyof typeof SPOTS;
+const SPOT_IDS = Object.keys(SPOTS) as [SpotId, ...SpotId[]];
+
+const DIRECTIONS_JA = [
+  "北",
+  "北北東",
+  "北東",
+  "東北東",
+  "東",
+  "東南東",
+  "南東",
+  "南南東",
+  "南",
+  "南南西",
+  "南西",
+  "西南西",
+  "西",
+  "西北西",
+  "北西",
+  "北北西",
+] as const;
+
+const WEATHER_CODE_MAP: Record<number, string> = {
+  0: "快晴",
+  1: "晴れ",
+  2: "一部曇り",
+  3: "曇り",
+  45: "霧",
+  48: "着氷性の霧",
+  51: "弱い霧雨",
+  53: "霧雨",
+  55: "強い霧雨",
+  56: "弱い着氷性霧雨",
+  57: "強い着氷性霧雨",
+  61: "小雨",
+  63: "雨",
+  65: "大雨",
+  66: "弱い着氷性の雨",
+  67: "強い着氷性の雨",
+  71: "小雪",
+  73: "雪",
+  75: "大雪",
+  77: "霧雪",
+  80: "弱いにわか雨",
+  81: "にわか雨",
+  82: "激しいにわか雨",
+  85: "弱いにわか雪",
+  86: "強いにわか雪",
+  95: "雷雨",
+  96: "雹を伴う雷雨",
+  99: "激しい雹を伴う雷雨",
+};
+
+interface OpenMeteoWeatherResponse {
+  hourly?: {
+    time?: string[];
+    temperature_2m?: (number | null)[];
+    precipitation_probability?: (number | null)[];
+    weather_code?: (number | null)[];
+    wind_speed_10m?: (number | null)[];
+    wind_gusts_10m?: (number | null)[];
+    wind_direction_10m?: (number | null)[];
+  };
+}
+
+interface OpenMeteoMarineResponse {
+  hourly?: {
+    time?: string[];
+    wave_height?: (number | null)[];
+    swell_wave_height?: (number | null)[];
+  };
+}
+
+interface TideEvent {
+  time: string;
+  cm: number;
+}
+
+interface Tide736Response {
+  status?: number;
+  message?: string;
+  tide?: {
+    port?: {
+      harbor_namej?: string;
+    };
+    chart?: Record<
+      string,
+      {
+        sun?: {
+          rise?: string;
+          set?: string;
+        };
+        moon?: {
+          title?: string;
+          age?: string;
+          brightness?: string;
+        };
+        flood?: TideEvent[];
+        edd?: TideEvent[];
+      }
+    >;
+  };
+}
+
+function getTodayJst(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function degreesToDirectionJa(deg: number | null | undefined): string | null {
+  if (deg === null || deg === undefined || Number.isNaN(deg)) {
+    return null;
+  }
+  const normalized = ((deg % 360) + 360) % 360;
+  const index = Math.round(normalized / 22.5) % 16;
+  return DIRECTIONS_JA[index];
+}
+
+function weatherCodeToJa(code: number | null | undefined): string | null {
+  if (code === null || code === undefined) {
+    return null;
+  }
+  return WEATHER_CODE_MAP[code] ?? `不明(${code})`;
+}
+
+function round1(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || Number.isNaN(value)) {
+    return null;
+  }
+  return Math.round(value * 10) / 10;
+}
+
+function evaluateComfort(params: {
+  maxWindMs: number | null;
+  maxGustMs: number | null;
+  maxWaveM: number | null;
+  maxPrecipPct: number | null;
+}): { level: string; note: string } {
+  const wind = params.maxWindMs ?? 0;
+  const gust = params.maxGustMs ?? 0;
+  const wave = params.maxWaveM ?? 0;
+  const precip = params.maxPrecipPct ?? 0;
+
+  if (wind >= 10 || gust >= 15 || wave >= 1.5) {
+    return {
+      level: "不向き",
+      note: "強風または高波のため釣行は控えることを推奨します。",
+    };
+  }
+  if (wind >= 7 || gust >= 10 || wave >= 1.0 || precip >= 70) {
+    return {
+      level: "注意",
+      note: "風・波・雨の影響が出やすいコンディションです。",
+    };
+  }
+  if (wind >= 4 || wave >= 0.5 || precip >= 40) {
+    return {
+      level: "まずまず",
+      note: "やや風や雨の可能性がありますが釣行可能な目安です。",
+    };
+  }
+  return {
+    level: "良好",
+    note: "比較的穏やかで釣りに向いたコンディションです。",
+  };
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
+  }
+  return (await res.json()) as T;
+}
+
+async function fetchWeather(
+  lat: number,
+  lon: number,
+  date: string
+): Promise<OpenMeteoWeatherResponse> {
+  const params = new URLSearchParams({
+    latitude: String(lat),
+    longitude: String(lon),
+    hourly: [
+      "temperature_2m",
+      "precipitation_probability",
+      "weather_code",
+      "wind_speed_10m",
+      "wind_gusts_10m",
+      "wind_direction_10m",
+    ].join(","),
+    wind_speed_unit: "ms",
+    timezone: "Asia/Tokyo",
+    start_date: date,
+    end_date: date,
+  });
+  return fetchJson<OpenMeteoWeatherResponse>(
+    `https://api.open-meteo.com/v1/forecast?${params.toString()}`
+  );
+}
+
+async function fetchMarine(
+  lat: number,
+  lon: number,
+  date: string
+): Promise<OpenMeteoMarineResponse> {
+  const params = new URLSearchParams({
+    latitude: String(lat),
+    longitude: String(lon),
+    hourly: "wave_height,swell_wave_height",
+    timezone: "Asia/Tokyo",
+    start_date: date,
+    end_date: date,
+  });
+  return fetchJson<OpenMeteoMarineResponse>(
+    `https://marine-api.open-meteo.com/v1/marine?${params.toString()}`
+  );
+}
+
+async function fetchTide(
+  pc: number,
+  hc: number,
+  date: string
+): Promise<Tide736Response> {
+  const [yr, mn, dy] = date.split("-").map((v) => String(Number(v)));
+  const params = new URLSearchParams({
+    pc: String(pc),
+    hc: String(hc),
+    yr,
+    mn,
+    dy,
+    rg: "day",
+  });
+  const data = await fetchJson<Tide736Response>(
+    `https://tide736.net/api/get_tide.php?${params.toString()}`
+  );
+  if (data.status !== 1) {
+    throw new Error(`tide736 API error: ${data.message ?? "unknown error"}`);
+  }
+  return data;
+}
+
+function createMcpServer(): McpServer {
+  const server = new McpServer({
+    name: "fishing-weather-mcp",
+    version: "1.0.0",
+  });
+
+  server.tool(
+    "list_fishing_spots",
+    "内蔵されている東京湾の釣りスポットプリセット一覧を返します。",
+    {},
+    async () => {
+      const spots = Object.values(SPOTS);
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({ spots }, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "get_fishing_condition",
+    "指定した釣りスポット（または任意の座標）と日付の天気・風・波・潮汐情報を取得します。",
+    {
+      spot: z
+        .enum(SPOT_IDS)
+        .optional()
+        .describe("内蔵スポットID（wakasu / toyosu / harumi / kemigawahama）"),
+      date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, "date は YYYY-MM-DD 形式で指定してください")
+        .optional()
+        .describe("取得対象日（YYYY-MM-DD、省略時は JST の今日）"),
+      lat: z.number().min(-90).max(90).optional().describe("緯度（任意地点）"),
+      lon: z.number().min(-180).max(180).optional().describe("経度（任意地点）"),
+      pc: z.number().int().min(1).max(47).optional().describe("tide736 都道府県コード"),
+      hc: z.number().int().min(1).optional().describe("tide736 港コード"),
+    },
+    async ({ spot, date, lat, lon, pc, hc }) => {
+      const preset = spot ? SPOTS[spot] : undefined;
+      const targetLat = lat ?? preset?.lat;
+      const targetLon = lon ?? preset?.lon;
+      const targetPc = pc ?? preset?.pc;
+      const targetHc = hc ?? preset?.hc;
+
+      if (targetLat === undefined || targetLon === undefined) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "spot を指定するか、lat と lon の両方を指定してください。",
+            },
+          ],
+        };
+      }
+
+      const targetDate = date ?? getTodayJst();
+
+      const [weatherResult, marineResult, tideResult] =
+        await Promise.allSettled([
+          fetchWeather(targetLat, targetLon, targetDate),
+          fetchMarine(targetLat, targetLon, targetDate),
+          targetPc !== undefined && targetHc !== undefined
+            ? fetchTide(targetPc, targetHc, targetDate)
+            : Promise.reject(
+                new Error("pc と hc が未指定のため潮汐データをスキップしました。")
+              ),
+        ]);
+
+      const errors: Record<string, string> = {};
+
+      const weatherHourly =
+        weatherResult.status === "fulfilled"
+          ? weatherResult.value.hourly
+          : undefined;
+      if (weatherResult.status === "rejected") {
+        errors.weather =
+          weatherResult.reason instanceof Error
+            ? weatherResult.reason.message
+            : String(weatherResult.reason);
+      }
+
+      const marineHourly =
+        marineResult.status === "fulfilled"
+          ? marineResult.value.hourly
+          : undefined;
+      if (marineResult.status === "rejected") {
+        errors.marine =
+          marineResult.reason instanceof Error
+            ? marineResult.reason.message
+            : String(marineResult.reason);
+      }
+
+      const weatherIndexByTime = new Map<string, number>();
+      weatherHourly?.time?.forEach((t, i) => weatherIndexByTime.set(t, i));
+
+      const marineIndexByTime = new Map<string, number>();
+      marineHourly?.time?.forEach((t, i) => marineIndexByTime.set(t, i));
+
+      const timeline = TARGET_HOURS.map((hour) => {
+        const hh = String(hour).padStart(2, "0");
+        const key = `${targetDate}T${hh}:00`;
+        const wIdx = weatherIndexByTime.get(key);
+        const mIdx = marineIndexByTime.get(key);
+
+        const weatherCode =
+          wIdx !== undefined ? weatherHourly?.weather_code?.[wIdx] ?? null : null;
+        const windDirectionDeg =
+          wIdx !== undefined
+            ? weatherHourly?.wind_direction_10m?.[wIdx] ?? null
+            : null;
+
+        return {
+          time: `${hh}:00`,
+          weather: weatherCodeToJa(weatherCode),
+          temperature_c:
+            wIdx !== undefined
+              ? round1(weatherHourly?.temperature_2m?.[wIdx])
+              : null,
+          precipitation_probability_pct:
+            wIdx !== undefined
+              ? weatherHourly?.precipitation_probability?.[wIdx] ?? null
+              : null,
+          wind_speed_ms:
+            wIdx !== undefined
+              ? round1(weatherHourly?.wind_speed_10m?.[wIdx])
+              : null,
+          wind_gust_ms:
+            wIdx !== undefined
+              ? round1(weatherHourly?.wind_gusts_10m?.[wIdx])
+              : null,
+          wind_direction: degreesToDirectionJa(windDirectionDeg),
+          wave_height_m:
+            mIdx !== undefined
+              ? round1(marineHourly?.wave_height?.[mIdx])
+              : null,
+          swell_wave_height_m:
+            mIdx !== undefined
+              ? round1(marineHourly?.swell_wave_height?.[mIdx])
+              : null,
+        };
+      });
+
+      const windValues = timeline
+        .map((t) => t.wind_speed_ms)
+        .filter((v): v is number => v !== null);
+      const gustValues = timeline
+        .map((t) => t.wind_gust_ms)
+        .filter((v): v is number => v !== null);
+      const waveValues = timeline
+        .map((t) => t.wave_height_m)
+        .filter((v): v is number => v !== null);
+      const precipValues = timeline
+        .map((t) => t.precipitation_probability_pct)
+        .filter((v): v is number => v !== null);
+
+      const maxWindMs = windValues.length > 0 ? Math.max(...windValues) : null;
+      const maxGustMs = gustValues.length > 0 ? Math.max(...gustValues) : null;
+      const maxWaveM = waveValues.length > 0 ? Math.max(...waveValues) : null;
+      const maxPrecipPct =
+        precipValues.length > 0 ? Math.max(...precipValues) : null;
+
+      let tideInfo: {
+        harbor_name: string | null;
+        tide_name: string | null;
+        moon_age: string | null;
+        sunrise: string | null;
+        sunset: string | null;
+        high_tides: { time: string; cm: number }[];
+        low_tides: { time: string; cm: number }[];
+      } | null = null;
+
+      if (tideResult.status === "fulfilled") {
+        const dayData = tideResult.value.tide?.chart?.[targetDate];
+        tideInfo = {
+          harbor_name: tideResult.value.tide?.port?.harbor_namej ?? null,
+          tide_name: dayData?.moon?.title ?? null,
+          moon_age: dayData?.moon?.age ?? null,
+          sunrise: dayData?.sun?.rise ?? null,
+          sunset: dayData?.sun?.set ?? null,
+          high_tides: (dayData?.flood ?? []).map((e) => ({
+            time: e.time,
+            cm: Math.round(e.cm),
+          })),
+          low_tides: (dayData?.edd ?? []).map((e) => ({
+            time: e.time,
+            cm: Math.round(e.cm),
+          })),
+        };
+      } else {
+        errors.tide =
+          tideResult.reason instanceof Error
+            ? tideResult.reason.message
+            : String(tideResult.reason);
+      }
+
+      const payload = {
+        spot: {
+          id: preset?.id ?? "custom",
+          name: preset?.name ?? `指定地点 (${targetLat}, ${targetLon})`,
+          lat: targetLat,
+          lon: targetLon,
+          pc: targetPc ?? null,
+          hc: targetHc ?? null,
+        },
+        date: targetDate,
+        timezone: "Asia/Tokyo",
+        summary: {
+          max_wind_speed_ms: maxWindMs,
+          max_wind_gust_ms: maxGustMs,
+          max_wave_height_m: maxWaveM,
+          max_precipitation_probability_pct: maxPrecipPct,
+          comfort: evaluateComfort({
+            maxWindMs,
+            maxGustMs,
+            maxWaveM,
+            maxPrecipPct,
+          }),
+        },
+        tide: tideInfo,
+        timeline,
+        ...(Object.keys(errors).length > 0 ? { errors } : {}),
+      };
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(payload, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  return server;
+}
+
+async function startStdio(): Promise<void> {
+  const server = createMcpServer();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error("fishing-weather-mcp running on stdio");
+}
+
+function startHttp(): void {
+  const app = express();
+  app.use(express.json());
+
+  app.get("/health", (_req: Request, res: Response) => {
+    res.json({ status: "ok", service: "fishing-weather-mcp" });
+  });
+
+  app.post("/mcp", async (req: Request, res: Response) => {
+    const server = createMcpServer();
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (error) {
+      console.error("MCP request error:", error);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: "2.0",
+          error: {
+            code: -32603,
+            message: "Internal server error",
+          },
+          id: null,
+        });
+      }
+    }
+  });
+
+  app.listen(PORT, () => {
+    console.error(`fishing-weather-mcp listening on http://localhost:${PORT}`);
+  });
+}
+
+const useHttp =
+  process.argv.includes("--http") ||
+  process.env.TRANSPORT?.toLowerCase() === "http";
+
+if (useHttp) {
+  startHttp();
+} else {
+  startStdio().catch((error) => {
+    console.error("Fatal error:", error);
+    process.exit(1);
+  });
+}
