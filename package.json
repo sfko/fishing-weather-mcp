@@ -1,6 +1,6 @@
 {
   "name": "fishing-weather-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server that provides weather, wind, wave, sea surface temperature, and tide conditions for major saltwater fishing spots in the Kanto region of Japan.",
   "license": "MIT",
   "author": "sfko (https://github.com/sfko)",
