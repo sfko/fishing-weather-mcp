@@ -20,6 +20,9 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
   - Returns fishing conditions for a specified preset spot (or arbitrary latitude, longitude, prefecture code `pc`, and harbor code `hc`) and date (defaults to today in JST).
   - Provides JSON data including an hourly timeline from 00:00 to 23:00 (24 hours), maximum wind speed, maximum gust, a simple comfort rating, wave height, sea surface temperature (average and hourly), tide name, high/low tide times, and sunrise/sunset.
   - Wind directions are formatted as 16-point Japanese compass directions.
+- `get_fishing_forecast`
+  - Returns a multi-day daily summary forecast (`days`: 1–7, default 7; `start_date` defaults to today in JST) for a specified preset spot or arbitrary coordinates.
+  - Provides JSON data for each day including min/max temperature, maximum precipitation probability, maximum wind speed/gust, maximum wave height, average sea surface temperature, comfort rating, tide name, high/low tide times, and sunrise/sunset.
 
 ## Built-in Fishing Spots (28 Presets)
 

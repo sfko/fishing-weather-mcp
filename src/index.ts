@@ -471,6 +471,58 @@ function evaluateComfort(params: {
   };
 }
 
+const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"] as const;
+
+function addDays(dateStr: string, offset: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offset));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getWeekdayJa(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return WEEKDAYS_JA[dt.getUTCDay()];
+}
+
+interface ResolvedSpot {
+  id: string;
+  name: string;
+  area: AreaName | null;
+  lat: number;
+  lon: number;
+  pc: number | null;
+  hc: number | null;
+}
+
+function resolveSpotParams(params: {
+  spot?: SpotId;
+  lat?: number;
+  lon?: number;
+  pc?: number;
+  hc?: number;
+}): ResolvedSpot | null {
+  const preset = params.spot ? SPOTS[params.spot] : undefined;
+  const lat = params.lat ?? preset?.lat;
+  const lon = params.lon ?? preset?.lon;
+  const pc = params.pc ?? preset?.pc ?? null;
+  const hc = params.hc ?? preset?.hc ?? null;
+
+  if (lat === undefined || lon === undefined) {
+    return null;
+  }
+
+  return {
+    id: preset?.id ?? "custom",
+    name: preset?.name ?? `指定地点 (${lat}, ${lon})`,
+    area: preset?.area ?? null,
+    lat,
+    lon,
+    pc,
+    hc,
+  };
+}
+
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(url, {
     signal: AbortSignal.timeout(API_TIMEOUT_MS),
@@ -484,7 +536,8 @@ async function fetchJson<T>(url: string): Promise<T> {
 async function fetchWeather(
   lat: number,
   lon: number,
-  date: string
+  startDate: string,
+  endDate: string = startDate
 ): Promise<OpenMeteoWeatherResponse> {
   const params = new URLSearchParams({
     latitude: String(lat),
@@ -499,8 +552,8 @@ async function fetchWeather(
     ].join(","),
     wind_speed_unit: "ms",
     timezone: "Asia/Tokyo",
-    start_date: date,
-    end_date: date,
+    start_date: startDate,
+    end_date: endDate,
   });
   return fetchJson<OpenMeteoWeatherResponse>(
     `https://api.open-meteo.com/v1/forecast?${params.toString()}`
@@ -510,15 +563,16 @@ async function fetchWeather(
 async function fetchMarine(
   lat: number,
   lon: number,
-  date: string
+  startDate: string,
+  endDate: string = startDate
 ): Promise<OpenMeteoMarineResponse> {
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
     hourly: "wave_height,swell_wave_height,sea_surface_temperature",
     timezone: "Asia/Tokyo",
-    start_date: date,
-    end_date: date,
+    start_date: startDate,
+    end_date: endDate,
   });
   return fetchJson<OpenMeteoMarineResponse>(
     `https://marine-api.open-meteo.com/v1/marine?${params.toString()}`
@@ -528,16 +582,17 @@ async function fetchMarine(
 async function fetchTide(
   pc: number,
   hc: number,
-  date: string
+  startDate: string,
+  range: "day" | "week" = "day"
 ): Promise<Tide736Response> {
-  const [yr, mn, dy] = date.split("-").map((v) => String(Number(v)));
+  const [yr, mn, dy] = startDate.split("-").map((v) => String(Number(v)));
   const params = new URLSearchParams({
     pc: String(pc),
     hc: String(hc),
     yr,
     mn,
     dy,
-    rg: "day",
+    rg: range,
   });
   const data = await fetchJson<Tide736Response>(
     `https://tide736.net/api/get_tide.php?${params.toString()}`
@@ -546,6 +601,198 @@ async function fetchTide(
     throw new Error(`tide736 API error: ${data.message ?? "unknown error"}`);
   }
   return data;
+}
+
+async function fetchAllConditions(
+  target: ResolvedSpot,
+  startDate: string,
+  endDate: string,
+  tideRange: "day" | "week"
+): Promise<{
+  weatherHourly: OpenMeteoWeatherResponse["hourly"];
+  marineHourly: OpenMeteoMarineResponse["hourly"];
+  tideData: Tide736Response | undefined;
+  errors: Record<string, string>;
+}> {
+  const [weatherResult, marineResult, tideResult] = await Promise.allSettled([
+    fetchWeather(target.lat, target.lon, startDate, endDate),
+    fetchMarine(target.lat, target.lon, startDate, endDate),
+    target.pc !== null && target.hc !== null
+      ? fetchTide(target.pc, target.hc, startDate, tideRange)
+      : Promise.reject(
+          new Error("pc と hc が未指定のため潮汐データをスキップしました。")
+        ),
+  ]);
+
+  const errors: Record<string, string> = {};
+
+  const weatherHourly =
+    weatherResult.status === "fulfilled"
+      ? weatherResult.value.hourly
+      : undefined;
+  if (weatherResult.status === "rejected") {
+    errors.weather =
+      weatherResult.reason instanceof Error
+        ? weatherResult.reason.message
+        : String(weatherResult.reason);
+  }
+
+  const marineHourly =
+    marineResult.status === "fulfilled"
+      ? marineResult.value.hourly
+      : undefined;
+  if (marineResult.status === "rejected") {
+    errors.marine =
+      marineResult.reason instanceof Error
+        ? marineResult.reason.message
+        : String(marineResult.reason);
+  }
+
+  const tideData =
+    tideResult.status === "fulfilled" ? tideResult.value : undefined;
+  if (tideResult.status === "rejected") {
+    errors.tide =
+      tideResult.reason instanceof Error
+        ? tideResult.reason.message
+        : String(tideResult.reason);
+  }
+
+  return { weatherHourly, marineHourly, tideData, errors };
+}
+
+function buildTimelineForDate(
+  date: string,
+  weatherHourly: OpenMeteoWeatherResponse["hourly"],
+  marineHourly: OpenMeteoMarineResponse["hourly"],
+  weatherIndexByTime: Map<string, number>,
+  marineIndexByTime: Map<string, number>
+) {
+  return TARGET_HOURS.map((hour) => {
+    const hh = String(hour).padStart(2, "0");
+    const key = `${date}T${hh}:00`;
+    const wIdx = weatherIndexByTime.get(key);
+    const mIdx = marineIndexByTime.get(key);
+
+    const weatherCode =
+      wIdx !== undefined ? weatherHourly?.weather_code?.[wIdx] ?? null : null;
+    const windDirectionDeg =
+      wIdx !== undefined
+        ? weatherHourly?.wind_direction_10m?.[wIdx] ?? null
+        : null;
+
+    return {
+      time: `${hh}:00`,
+      weather: weatherCodeToJa(weatherCode),
+      temperature_c:
+        wIdx !== undefined
+          ? round1(weatherHourly?.temperature_2m?.[wIdx])
+          : null,
+      precipitation_probability_pct:
+        wIdx !== undefined
+          ? weatherHourly?.precipitation_probability?.[wIdx] ?? null
+          : null,
+      wind_speed_ms:
+        wIdx !== undefined
+          ? round1(weatherHourly?.wind_speed_10m?.[wIdx])
+          : null,
+      wind_gust_ms:
+        wIdx !== undefined
+          ? round1(weatherHourly?.wind_gusts_10m?.[wIdx])
+          : null,
+      wind_direction: degreesToDirectionJa(windDirectionDeg),
+      wave_height_m:
+        mIdx !== undefined
+          ? round1(marineHourly?.wave_height?.[mIdx])
+          : null,
+      swell_wave_height_m:
+        mIdx !== undefined
+          ? round1(marineHourly?.swell_wave_height?.[mIdx])
+          : null,
+      sea_surface_temperature_c:
+        mIdx !== undefined
+          ? round1(marineHourly?.sea_surface_temperature?.[mIdx])
+          : null,
+    };
+  });
+}
+
+function summarizeTimeline(
+  timeline: ReturnType<typeof buildTimelineForDate>
+) {
+  const tempValues = timeline
+    .map((t) => t.temperature_c)
+    .filter((v): v is number => v !== null);
+  const windValues = timeline
+    .map((t) => t.wind_speed_ms)
+    .filter((v): v is number => v !== null);
+  const gustValues = timeline
+    .map((t) => t.wind_gust_ms)
+    .filter((v): v is number => v !== null);
+  const waveValues = timeline
+    .map((t) => t.wave_height_m)
+    .filter((v): v is number => v !== null);
+  const precipValues = timeline
+    .map((t) => t.precipitation_probability_pct)
+    .filter((v): v is number => v !== null);
+  const sstValues = timeline
+    .map((t) => t.sea_surface_temperature_c)
+    .filter((v): v is number => v !== null);
+
+  const tempMinC = tempValues.length > 0 ? Math.min(...tempValues) : null;
+  const tempMaxC = tempValues.length > 0 ? Math.max(...tempValues) : null;
+  const maxWindMs = windValues.length > 0 ? Math.max(...windValues) : null;
+  const maxGustMs = gustValues.length > 0 ? Math.max(...gustValues) : null;
+  const maxWaveM = waveValues.length > 0 ? Math.max(...waveValues) : null;
+  const maxPrecipPct =
+    precipValues.length > 0 ? Math.max(...precipValues) : null;
+  const avgSstC =
+    sstValues.length > 0
+      ? round1(sstValues.reduce((a, b) => a + b, 0) / sstValues.length)
+      : null;
+
+  return {
+    temp_min_c: tempMinC,
+    temp_max_c: tempMaxC,
+    max_wind_speed_ms: maxWindMs,
+    max_wind_gust_ms: maxGustMs,
+    max_wave_height_m: maxWaveM,
+    max_precipitation_probability_pct: maxPrecipPct,
+    avg_sea_surface_temperature_c: avgSstC,
+    comfort: evaluateComfort({
+      maxWindMs,
+      maxGustMs,
+      maxWaveM,
+      maxPrecipPct,
+    }),
+  };
+}
+
+function extractTideInfo(
+  tideData: Tide736Response | undefined,
+  date: string
+) {
+  if (!tideData) {
+    return null;
+  }
+  const dayData = tideData.tide?.chart?.[date];
+  if (!dayData) {
+    return null;
+  }
+  return {
+    harbor_name: tideData.tide?.port?.harbor_namej ?? null,
+    tide_name: dayData.moon?.title ?? null,
+    moon_age: dayData.moon?.age ?? null,
+    sunrise: dayData.sun?.rise ?? null,
+    sunset: dayData.sun?.set ?? null,
+    high_tides: (dayData.flood ?? []).map((e) => ({
+      time: e.time,
+      cm: Math.round(e.cm),
+    })),
+    low_tides: (dayData.edd ?? []).map((e) => ({
+      time: e.time,
+      cm: Math.round(e.cm),
+    })),
+  };
 }
 
 function createMcpServer(): McpServer {
@@ -586,9 +833,7 @@ function createMcpServer(): McpServer {
       spot: z
         .enum(SPOT_IDS)
         .optional()
-        .describe(
-          "内蔵スポットID（list_fishing_spots で確認可能）"
-        ),
+        .describe("内蔵スポットID（list_fishing_spots で確認可能）"),
       date: z
         .string()
         .regex(/^\d{4}-\d{2}-\d{2}$/, "date は YYYY-MM-DD 形式で指定してください")
@@ -600,13 +845,8 @@ function createMcpServer(): McpServer {
       hc: z.number().int().min(1).optional().describe("tide736 港コード"),
     },
     async ({ spot, date, lat, lon, pc, hc }) => {
-      const preset = spot ? SPOTS[spot] : undefined;
-      const targetLat = lat ?? preset?.lat;
-      const targetLon = lon ?? preset?.lon;
-      const targetPc = pc ?? preset?.pc;
-      const targetHc = hc ?? preset?.hc;
-
-      if (targetLat === undefined || targetLon === undefined) {
+      const target = resolveSpotParams({ spot, lat, lon, pc, hc });
+      if (!target) {
         return {
           isError: true,
           content: [
@@ -619,41 +859,8 @@ function createMcpServer(): McpServer {
       }
 
       const targetDate = date ?? getTodayJst();
-
-      const [weatherResult, marineResult, tideResult] =
-        await Promise.allSettled([
-          fetchWeather(targetLat, targetLon, targetDate),
-          fetchMarine(targetLat, targetLon, targetDate),
-          targetPc !== undefined && targetHc !== undefined
-            ? fetchTide(targetPc, targetHc, targetDate)
-            : Promise.reject(
-                new Error("pc と hc が未指定のため潮汐データをスキップしました。")
-              ),
-        ]);
-
-      const errors: Record<string, string> = {};
-
-      const weatherHourly =
-        weatherResult.status === "fulfilled"
-          ? weatherResult.value.hourly
-          : undefined;
-      if (weatherResult.status === "rejected") {
-        errors.weather =
-          weatherResult.reason instanceof Error
-            ? weatherResult.reason.message
-            : String(weatherResult.reason);
-      }
-
-      const marineHourly =
-        marineResult.status === "fulfilled"
-          ? marineResult.value.hourly
-          : undefined;
-      if (marineResult.status === "rejected") {
-        errors.marine =
-          marineResult.reason instanceof Error
-            ? marineResult.reason.message
-            : String(marineResult.reason);
-      }
+      const { weatherHourly, marineHourly, tideData, errors } =
+        await fetchAllConditions(target, targetDate, targetDate, "day");
 
       const weatherIndexByTime = new Map<string, number>();
       weatherHourly?.time?.forEach((t, i) => weatherIndexByTime.set(t, i));
@@ -661,141 +868,117 @@ function createMcpServer(): McpServer {
       const marineIndexByTime = new Map<string, number>();
       marineHourly?.time?.forEach((t, i) => marineIndexByTime.set(t, i));
 
-      const timeline = TARGET_HOURS.map((hour) => {
-        const hh = String(hour).padStart(2, "0");
-        const key = `${targetDate}T${hh}:00`;
-        const wIdx = weatherIndexByTime.get(key);
-        const mIdx = marineIndexByTime.get(key);
+      const timeline = buildTimelineForDate(
+        targetDate,
+        weatherHourly,
+        marineHourly,
+        weatherIndexByTime,
+        marineIndexByTime
+      );
+      const summary = summarizeTimeline(timeline);
+      const tideInfo = extractTideInfo(tideData, targetDate);
 
-        const weatherCode =
-          wIdx !== undefined ? weatherHourly?.weather_code?.[wIdx] ?? null : null;
-        const windDirectionDeg =
-          wIdx !== undefined
-            ? weatherHourly?.wind_direction_10m?.[wIdx] ?? null
-            : null;
+      const payload = {
+        spot: target,
+        date: targetDate,
+        timezone: "Asia/Tokyo",
+        summary,
+        tide: tideInfo,
+        timeline,
+        ...(Object.keys(errors).length > 0 ? { errors } : {}),
+      };
 
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(payload, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "get_fishing_forecast",
+    "指定した釣りスポット（または任意の座標）の複数日（1〜7日）の日別コンディション予報を取得します。",
+    {
+      spot: z
+        .enum(SPOT_IDS)
+        .optional()
+        .describe("内蔵スポットID（list_fishing_spots で確認可能）"),
+      start_date: z
+        .string()
+        .regex(
+          /^\d{4}-\d{2}-\d{2}$/,
+          "start_date は YYYY-MM-DD 形式で指定してください"
+        )
+        .optional()
+        .describe("開始日（YYYY-MM-DD、省略時は JST の今日）"),
+      days: z
+        .number()
+        .int()
+        .min(1)
+        .max(7)
+        .optional()
+        .describe("取得日数（1〜7、デフォルト 7）"),
+      lat: z.number().min(-90).max(90).optional().describe("緯度（任意地点）"),
+      lon: z.number().min(-180).max(180).optional().describe("経度（任意地点）"),
+      pc: z.number().int().min(1).max(47).optional().describe("tide736 都道府県コード"),
+      hc: z.number().int().min(1).optional().describe("tide736 港コード"),
+    },
+    async ({ spot, start_date, days, lat, lon, pc, hc }) => {
+      const target = resolveSpotParams({ spot, lat, lon, pc, hc });
+      if (!target) {
         return {
-          time: `${hh}:00`,
-          weather: weatherCodeToJa(weatherCode),
-          temperature_c:
-            wIdx !== undefined
-              ? round1(weatherHourly?.temperature_2m?.[wIdx])
-              : null,
-          precipitation_probability_pct:
-            wIdx !== undefined
-              ? weatherHourly?.precipitation_probability?.[wIdx] ?? null
-              : null,
-          wind_speed_ms:
-            wIdx !== undefined
-              ? round1(weatherHourly?.wind_speed_10m?.[wIdx])
-              : null,
-          wind_gust_ms:
-            wIdx !== undefined
-              ? round1(weatherHourly?.wind_gusts_10m?.[wIdx])
-              : null,
-          wind_direction: degreesToDirectionJa(windDirectionDeg),
-          wave_height_m:
-            mIdx !== undefined
-              ? round1(marineHourly?.wave_height?.[mIdx])
-              : null,
-          swell_wave_height_m:
-            mIdx !== undefined
-              ? round1(marineHourly?.swell_wave_height?.[mIdx])
-              : null,
-          sea_surface_temperature_c:
-            mIdx !== undefined
-              ? round1(marineHourly?.sea_surface_temperature?.[mIdx])
-              : null,
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "spot を指定するか、lat と lon の両方を指定してください。",
+            },
+          ],
+        };
+      }
+
+      const numDays = days ?? 7;
+      const startDate = start_date ?? getTodayJst();
+      const endDate = addDays(startDate, numDays - 1);
+
+      const { weatherHourly, marineHourly, tideData, errors } =
+        await fetchAllConditions(target, startDate, endDate, "week");
+
+      const weatherIndexByTime = new Map<string, number>();
+      weatherHourly?.time?.forEach((t, i) => weatherIndexByTime.set(t, i));
+
+      const marineIndexByTime = new Map<string, number>();
+      marineHourly?.time?.forEach((t, i) => marineIndexByTime.set(t, i));
+
+      const daily = Array.from({ length: numDays }, (_, i) => {
+        const d = addDays(startDate, i);
+        const timeline = buildTimelineForDate(
+          d,
+          weatherHourly,
+          marineHourly,
+          weatherIndexByTime,
+          marineIndexByTime
+        );
+        const summary = summarizeTimeline(timeline);
+        return {
+          date: d,
+          weekday: getWeekdayJa(d),
+          ...summary,
+          tide: extractTideInfo(tideData, d),
         };
       });
 
-      const windValues = timeline
-        .map((t) => t.wind_speed_ms)
-        .filter((v): v is number => v !== null);
-      const gustValues = timeline
-        .map((t) => t.wind_gust_ms)
-        .filter((v): v is number => v !== null);
-      const waveValues = timeline
-        .map((t) => t.wave_height_m)
-        .filter((v): v is number => v !== null);
-      const precipValues = timeline
-        .map((t) => t.precipitation_probability_pct)
-        .filter((v): v is number => v !== null);
-      const sstValues = timeline
-        .map((t) => t.sea_surface_temperature_c)
-        .filter((v): v is number => v !== null);
-
-      const maxWindMs = windValues.length > 0 ? Math.max(...windValues) : null;
-      const maxGustMs = gustValues.length > 0 ? Math.max(...gustValues) : null;
-      const maxWaveM = waveValues.length > 0 ? Math.max(...waveValues) : null;
-      const maxPrecipPct =
-        precipValues.length > 0 ? Math.max(...precipValues) : null;
-      const avgSstC =
-        sstValues.length > 0
-          ? round1(sstValues.reduce((a, b) => a + b, 0) / sstValues.length)
-          : null;
-
-      let tideInfo: {
-        harbor_name: string | null;
-        tide_name: string | null;
-        moon_age: string | null;
-        sunrise: string | null;
-        sunset: string | null;
-        high_tides: { time: string; cm: number }[];
-        low_tides: { time: string; cm: number }[];
-      } | null = null;
-
-      if (tideResult.status === "fulfilled") {
-        const dayData = tideResult.value.tide?.chart?.[targetDate];
-        tideInfo = {
-          harbor_name: tideResult.value.tide?.port?.harbor_namej ?? null,
-          tide_name: dayData?.moon?.title ?? null,
-          moon_age: dayData?.moon?.age ?? null,
-          sunrise: dayData?.sun?.rise ?? null,
-          sunset: dayData?.sun?.set ?? null,
-          high_tides: (dayData?.flood ?? []).map((e) => ({
-            time: e.time,
-            cm: Math.round(e.cm),
-          })),
-          low_tides: (dayData?.edd ?? []).map((e) => ({
-            time: e.time,
-            cm: Math.round(e.cm),
-          })),
-        };
-      } else {
-        errors.tide =
-          tideResult.reason instanceof Error
-            ? tideResult.reason.message
-            : String(tideResult.reason);
-      }
-
       const payload = {
-        spot: {
-          id: preset?.id ?? "custom",
-          name: preset?.name ?? `指定地点 (${targetLat}, ${targetLon})`,
-          area: preset?.area ?? null,
-          lat: targetLat,
-          lon: targetLon,
-          pc: targetPc ?? null,
-          hc: targetHc ?? null,
-        },
-        date: targetDate,
+        spot: target,
+        start_date: startDate,
+        end_date: endDate,
+        days: numDays,
         timezone: "Asia/Tokyo",
-        summary: {
-          max_wind_speed_ms: maxWindMs,
-          max_wind_gust_ms: maxGustMs,
-          max_wave_height_m: maxWaveM,
-          max_precipitation_probability_pct: maxPrecipPct,
-          avg_sea_surface_temperature_c: avgSstC,
-          comfort: evaluateComfort({
-            maxWindMs,
-            maxGustMs,
-            maxWaveM,
-            maxPrecipPct,
-          }),
-        },
-        tide: tideInfo,
-        timeline,
+        daily,
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
       };
 
