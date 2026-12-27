@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import express, { type Request, type Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -6,7 +7,7 @@ import { z } from "zod";
 
 const API_TIMEOUT_MS = 10_000;
 const PORT = Number(process.env.PORT) || 3000;
-const TARGET_HOURS = [4, 7, 10, 13, 16, 19, 21] as const;
+const TARGET_HOURS = Array.from({ length: 24 }, (_, h) => h);
 
 const AREAS = [
   "東京湾奥",
