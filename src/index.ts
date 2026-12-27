@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from "node:fs";
 import express, { type Request, type Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -9,298 +10,118 @@ const API_TIMEOUT_MS = 10_000;
 const PORT = Number(process.env.PORT) || 3000;
 const TARGET_HOURS = Array.from({ length: 24 }, (_, h) => h);
 
-const AREAS = [
-  "東京湾奥",
-  "千葉湾奥・内房",
-  "千葉外房",
-  "横浜・川崎",
-  "三浦・東京湾口",
-  "相模湾",
-  "茨城",
-] as const;
+const SpotSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  area: z.string().min(1),
+  lat: z.number().min(-90).max(90),
+  lon: z.number().min(-180).max(180),
+  pc: z.number().int().min(1).max(47).nullable().optional(),
+  hc: z.number().int().min(1).nullable().optional(),
+});
 
-type AreaName = (typeof AREAS)[number];
+const SpotListSchema = z.array(SpotSchema);
 
 interface FishingSpot {
   id: string;
   name: string;
-  area: AreaName;
+  area: string;
   lat: number;
   lon: number;
-  pc: number;
-  hc: number;
+  pc: number | null;
+  hc: number | null;
 }
 
-const SPOTS = {
-  // 東京湾奥
-  wakasu: {
-    id: "wakasu",
-    name: "若洲海浜公園",
-    area: "東京湾奥",
-    lat: 35.6203,
-    lon: 139.8375,
-    pc: 13,
-    hc: 14,
-  },
-  toyosu: {
-    id: "toyosu",
-    name: "豊洲ぐるり公園",
-    area: "東京湾奥",
-    lat: 35.6433,
-    lon: 139.7805,
-    pc: 13,
-    hc: 14,
-  },
-  harumi: {
-    id: "harumi",
-    name: "晴海",
-    area: "東京湾奥",
-    lat: 35.6495,
-    lon: 139.7712,
-    pc: 13,
-    hc: 14,
-  },
-  odaiba: {
-    id: "odaiba",
-    name: "お台場海浜公園",
-    area: "東京湾奥",
-    lat: 35.6308,
-    lon: 139.7764,
-    pc: 13,
-    hc: 14,
-  },
-  jonanjima: {
-    id: "jonanjima",
-    name: "城南島海浜公園",
-    area: "東京湾奥",
-    lat: 35.5794,
-    lon: 139.7849,
-    pc: 13,
-    hc: 3,
-  },
+function readSpotsJson(source: string | URL, label: string): FishingSpot[] {
+  let raw: string;
+  try {
+    raw = readFileSync(source, "utf-8");
+  } catch (error) {
+    throw new Error(
+      `スポット定義ファイル (${label}) の読み込みに失敗しました: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
 
-  // 千葉湾奥・内房
-  kemigawahama: {
-    id: "kemigawahama",
-    name: "検見川浜突堤",
-    area: "千葉湾奥・内房",
-    lat: 35.6211,
-    lon: 140.0338,
-    pc: 12,
-    hc: 15,
-  },
-  ichihara_fishing: {
-    id: "ichihara_fishing",
-    name: "市原市海づり施設",
-    area: "千葉湾奥・内房",
-    lat: 35.5612,
-    lon: 140.0757,
-    pc: 12,
-    hc: 14,
-  },
-  sodegaura: {
-    id: "sodegaura",
-    name: "袖ケ浦海浜公園",
-    area: "千葉湾奥・内房",
-    lat: 35.4488,
-    lon: 139.9462,
-    pc: 12,
-    hc: 13,
-  },
-  kisarazu_new: {
-    id: "kisarazu_new",
-    name: "木更津新港",
-    area: "千葉湾奥・内房",
-    lat: 35.3822,
-    lon: 139.9143,
-    pc: 12,
-    hc: 12,
-  },
-  tateyama_okinoshima: {
-    id: "tateyama_okinoshima",
-    name: "沖ノ島護岸（館山）",
-    area: "千葉湾奥・内房",
-    lat: 34.9912,
-    lon: 139.8266,
-    pc: 12,
-    hc: 19,
-  },
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+  } catch (error) {
+    throw new Error(
+      `スポット定義ファイル (${label}) の JSON パースに失敗しました: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
 
-  // 千葉外房
-  choshi_gaikawa: {
-    id: "choshi_gaikawa",
-    name: "銚子外港・黒生港",
-    area: "千葉外房",
-    lat: 35.7294,
-    lon: 140.8622,
-    pc: 12,
-    hc: 2,
-  },
-  iioka: {
-    id: "iioka",
-    name: "飯岡漁港",
-    area: "千葉外房",
-    lat: 35.6912,
-    lon: 140.7351,
-    pc: 12,
-    hc: 4,
-  },
-  ohara: {
-    id: "ohara",
-    name: "大原港",
-    area: "千葉外房",
-    lat: 35.2528,
-    lon: 140.3991,
-    pc: 12,
-    hc: 5,
-  },
-  katsuura: {
-    id: "katsuura",
-    name: "勝浦港",
-    area: "千葉外房",
-    lat: 35.1476,
-    lon: 140.3125,
-    pc: 12,
-    hc: 5,
-  },
+  const result = SpotListSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error(
+      `スポット定義ファイル (${label}) の形式が不正です: ${result.error.message}`
+    );
+  }
 
-  // 横浜・川崎
-  higashi_ogishima: {
-    id: "higashi_ogishima",
-    name: "東扇島西公園",
-    area: "横浜・川崎",
-    lat: 35.4959,
-    lon: 139.7405,
-    pc: 14,
-    hc: 1,
-  },
-  daikoku: {
-    id: "daikoku",
-    name: "大黒海づり施設",
-    area: "横浜・川崎",
-    lat: 35.4581,
-    lon: 139.6808,
-    pc: 14,
-    hc: 2,
-  },
-  honmoku: {
-    id: "honmoku",
-    name: "本牧海づり施設",
-    area: "横浜・川崎",
-    lat: 35.4293,
-    lon: 139.6694,
-    pc: 14,
-    hc: 4,
-  },
-  isogo: {
-    id: "isogo",
-    name: "磯子海づり施設",
-    area: "横浜・川崎",
-    lat: 35.3917,
-    lon: 139.6392,
-    pc: 14,
-    hc: 5,
-  },
+  return result.data.map((s) => ({
+    id: s.id,
+    name: s.name,
+    area: s.area,
+    lat: s.lat,
+    lon: s.lon,
+    pc: s.pc ?? null,
+    hc: s.hc ?? null,
+  }));
+}
 
-  // 三浦・東京湾口
-  umikaze: {
-    id: "umikaze",
-    name: "うみかぜ公園",
-    area: "三浦・東京湾口",
-    lat: 35.2747,
-    lon: 139.6838,
-    pc: 14,
-    hc: 7,
-  },
-  kurihama: {
-    id: "kurihama",
-    name: "久里浜港・ペリー公園周辺",
-    area: "三浦・東京湾口",
-    lat: 35.2266,
-    lon: 139.7131,
-    pc: 14,
-    hc: 10,
-  },
-  jogashima: {
-    id: "jogashima",
-    name: "城ヶ島",
-    area: "三浦・東京湾口",
-    lat: 35.1342,
-    lon: 139.6197,
-    pc: 14,
-    hc: 13,
-  },
+function loadSpots(): {
+  spots: Record<string, FishingSpot>;
+  spotIds: [string, ...string[]];
+  areas: [string, ...string[]];
+} {
+  const defaultSpotsUrl = new URL("../data/spots.json", import.meta.url);
+  const customFile = process.env.SPOTS_FILE?.trim();
+  const mode = process.env.SPOTS_MODE?.trim().toLowerCase() || "merge";
 
-  // 相模湾
-  enoshima: {
-    id: "enoshima",
-    name: "江の島・湘南大堤防",
-    area: "相模湾",
-    lat: 35.2974,
-    lon: 139.4832,
-    pc: 14,
-    hc: 19,
-  },
-  hiratsuka_surf: {
-    id: "hiratsuka_surf",
-    name: "平塚新港・湘南サーフ",
-    area: "相模湾",
-    lat: 35.3125,
-    lon: 139.3547,
-    pc: 14,
-    hc: 19,
-  },
-  odawara_enoura: {
-    id: "odawara_enoura",
-    name: "江之浦港・米神堤防",
-    area: "相模湾",
-    lat: 35.1977,
-    lon: 139.1394,
-    pc: 14,
-    hc: 20,
-  },
+  if (mode !== "merge" && mode !== "replace") {
+    throw new Error(
+      `SPOTS_MODE は "merge" または "replace" を指定してください（指定値: ${mode}）`
+    );
+  }
 
-  // 茨城
-  hasaki: {
-    id: "hasaki",
-    name: "波崎新港",
-    area: "茨城",
-    lat: 35.7495,
-    lon: 140.8226,
-    pc: 12,
-    hc: 2,
-  },
-  kashima: {
-    id: "kashima",
-    name: "鹿島港魚釣園",
-    area: "茨城",
-    lat: 35.9325,
-    lon: 140.6869,
-    pc: 8,
-    hc: 4,
-  },
-  oarai: {
-    id: "oarai",
-    name: "大洗港",
-    area: "茨城",
-    lat: 36.3087,
-    lon: 140.5767,
-    pc: 8,
-    hc: 5,
-  },
-  nakaminato: {
-    id: "nakaminato",
-    name: "那珂湊港",
-    area: "茨城",
-    lat: 36.3367,
-    lon: 140.5912,
-    pc: 8,
-    hc: 3,
-  },
-} as const satisfies Record<string, FishingSpot>;
+  const spotMap = new Map<string, FishingSpot>();
 
-type SpotId = keyof typeof SPOTS;
-const SPOT_IDS = Object.keys(SPOTS) as [SpotId, ...SpotId[]];
+  if (!customFile || mode === "merge") {
+    for (const s of readSpotsJson(defaultSpotsUrl, "data/spots.json")) {
+      spotMap.set(s.id, s);
+    }
+  }
+
+  if (customFile) {
+    for (const s of readSpotsJson(customFile, customFile)) {
+      spotMap.set(s.id, s);
+    }
+  }
+
+  if (spotMap.size === 0) {
+    throw new Error("スポット定義が 0 件です。少なくとも 1 件以上必要です。");
+  }
+
+  const spots: Record<string, FishingSpot> = {};
+  const areaSet = new Set<string>();
+  for (const [id, s] of spotMap.entries()) {
+    spots[id] = s;
+    areaSet.add(s.area);
+  }
+
+  const spotIds = Object.keys(spots) as [string, ...string[]];
+  const areas = Array.from(areaSet) as [string, ...string[]];
+
+  return { spots, spotIds, areas };
+}
+
+const { spots: SPOTS, spotIds: SPOT_IDS, areas: AREAS } = loadSpots();
+type SpotId = string;
+type AreaName = string;
 
 const DIRECTIONS_JA = [
   "北",

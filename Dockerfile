@@ -20,6 +20,7 @@ COPY package*.json ./
 RUN npm install --omit=dev --ignore-scripts && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
+COPY data ./data
 
 EXPOSE 3000
 

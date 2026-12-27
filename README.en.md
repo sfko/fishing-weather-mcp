@@ -20,7 +20,27 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
 | `get_fishing_forecast` | `spot` or `lat`+`lon` (required), `start_date`, `days` (1–7), `pc`, `hc` | Returns a multi-day daily summary forecast (default 7 days) with min/max temp, pressure, max precip probability, max wind/gust, max wave height & period (with swell warning), avg sea surface temp, comfort rating, and tide info in JSON. |
 | `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel via `spots` and/or `area`, ranked by comfort level → max wind speed → max wave height → max precip probability. Supports `start_hour` / `end_hour` (`0`–`23`) and `include_tide: true` (deduplicated per harbor). |
 
-## Built-in Fishing Spots (28 Presets)
+## Built-in Fishing Spots (28 Presets / `data/spots.json`)
+
+Built-in presets are stored in [data/spots.json](data/spots.json).  
+You can add or replace spots using environment variables:
+
+- `SPOTS_FILE`: Path to a custom spots JSON file (array format; `pc` / `hc` are optional)
+- `SPOTS_MODE`: `merge` (default: add to built-ins, overriding matching `id`s) or `replace` (use only the custom file)
+
+```json
+[
+  {
+    "id": "my_secret_pier",
+    "name": "My Pier",
+    "area": "Shizuoka / Izu",
+    "lat": 35.0961,
+    "lon": 139.0717,
+    "pc": 22,
+    "hc": 1
+  }
+]
+```
 
 | Area | ID | Name | Lat | Lon | pc | hc |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
