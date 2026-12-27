@@ -36,7 +36,7 @@
   - 潮回り・月齢・満干潮時刻・日の出/日の入り
   - 毎時の潮位・1時間変化量・上げ下げ判定（`tide_cm` / `tide_change_1h_cm` / `tide_state`）※ `get_fishing_condition` のみ
 - **評価・分析**
-  - 快適度目安（`良好` / `まずまず` / `注意` / `不向き`）
+  - 快適度目安（`良好` / `普通` / `注意` / `危険`）
   - 日の出/日の入り連動の5区分評価とベストタイム（`time_windows` / `best_window`）※ `get_fishing_condition` のみ
   - 時間帯指定（`start_hour` / `end_hour`: `0`〜`23`）と比較ランキング ※ `compare_fishing_spots` のみ（`include_tide: true` で潮汐を付与、同一港は重複取得なし）
 

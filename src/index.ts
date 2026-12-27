@@ -314,7 +314,7 @@ function evaluateComfort(params: {
 
   if (wind >= 10 || gust >= 15 || wave >= th.wavePoorM) {
     return {
-      level: "不向き",
+      level: "危険",
       note: "強風または高波のため釣行は控えることを推奨します。",
     };
   }
@@ -326,7 +326,7 @@ function evaluateComfort(params: {
   }
   if (wind >= 4 || wave >= th.waveFairM || precip >= 40) {
     return {
-      level: "まずまず",
+      level: "普通",
       note: "やや風や雨の可能性がありますが釣行可能な目安です。",
     };
   }
@@ -338,9 +338,9 @@ function evaluateComfort(params: {
 
 const COMFORT_RANK: Record<string, number> = {
   良好: 0,
-  まずまず: 1,
+  普通: 1,
   注意: 2,
-  不向き: 3,
+  危険: 3,
 };
 
 const MAX_COMPARE_SPOTS = 10;
