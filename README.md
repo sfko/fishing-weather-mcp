@@ -25,8 +25,9 @@
 内蔵プリセットは [data/spots.json](data/spots.json) で管理しています。  
 環境変数でカスタムスポットを追加・差し替えできます。
 
-- `SPOTS_FILE`: カスタムスポット JSON ファイルのパス（配列形式、`pc` / `hc` は省略可）
+- `SPOTS_FILE`: カスタムスポット JSON ファイルのパス（配列形式、`exposure` / `pc` / `hc` は省略可）
 - `SPOTS_MODE`: `merge`（デフォルト：内蔵に追加・同一 `id` は上書き）または `replace`（内蔵を使わず完全差し替え）
+- `exposure`: スポットの露出度（`sheltered`: 湾奥 / `moderate`: 湾口・標準［デフォルト］ / `open`: 外洋）。波高・長周期うねり注意の閾値を自動調整します。
 
 ```json
 [

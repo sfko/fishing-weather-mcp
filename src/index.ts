@@ -10,10 +10,46 @@ const API_TIMEOUT_MS = 10_000;
 const PORT = Number(process.env.PORT) || 3000;
 const TARGET_HOURS = Array.from({ length: 24 }, (_, h) => h);
 
+const EXPOSURES = ["sheltered", "moderate", "open"] as const;
+type Exposure = (typeof EXPOSURES)[number];
+
+interface ExposureThresholds {
+  waveFairM: number;
+  waveCautionM: number;
+  wavePoorM: number;
+  swellPeriodS: number;
+  swellMinWaveM: number;
+}
+
+const EXPOSURE_THRESHOLDS: Record<Exposure, ExposureThresholds> = {
+  sheltered: {
+    waveFairM: 0.5,
+    waveCautionM: 1.0,
+    wavePoorM: 1.5,
+    swellPeriodS: 12,
+    swellMinWaveM: 0.7,
+  },
+  moderate: {
+    waveFairM: 0.5,
+    waveCautionM: 1.0,
+    wavePoorM: 1.5,
+    swellPeriodS: 10,
+    swellMinWaveM: 0.5,
+  },
+  open: {
+    waveFairM: 0.4,
+    waveCautionM: 0.8,
+    wavePoorM: 1.2,
+    swellPeriodS: 9,
+    swellMinWaveM: 0.4,
+  },
+};
+
 const SpotSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   area: z.string().min(1),
+  exposure: z.enum(EXPOSURES).optional(),
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).max(180),
   pc: z.number().int().min(1).max(47).nullable().optional(),
@@ -26,6 +62,7 @@ interface FishingSpot {
   id: string;
   name: string;
   area: string;
+  exposure: Exposure;
   lat: number;
   lon: number;
   pc: number | null;
@@ -66,6 +103,7 @@ function readSpotsJson(source: string | URL, label: string): FishingSpot[] {
     id: s.id,
     name: s.name,
     area: s.area,
+    exposure: s.exposure ?? "moderate",
     lat: s.lat,
     lon: s.lon,
     pc: s.pc ?? null,
@@ -266,25 +304,27 @@ function evaluateComfort(params: {
   maxGustMs: number | null;
   maxWaveM: number | null;
   maxPrecipPct: number | null;
+  exposure?: Exposure;
 }): { level: string; note: string } {
+  const th = EXPOSURE_THRESHOLDS[params.exposure ?? "moderate"];
   const wind = params.maxWindMs ?? 0;
   const gust = params.maxGustMs ?? 0;
   const wave = params.maxWaveM ?? 0;
   const precip = params.maxPrecipPct ?? 0;
 
-  if (wind >= 10 || gust >= 15 || wave >= 1.5) {
+  if (wind >= 10 || gust >= 15 || wave >= th.wavePoorM) {
     return {
       level: "不向き",
       note: "強風または高波のため釣行は控えることを推奨します。",
     };
   }
-  if (wind >= 7 || gust >= 10 || wave >= 1.0 || precip >= 70) {
+  if (wind >= 7 || gust >= 10 || wave >= th.waveCautionM || precip >= 70) {
     return {
       level: "注意",
       note: "風・波・雨の影響が出やすいコンディションです。",
     };
   }
-  if (wind >= 4 || wave >= 0.5 || precip >= 40) {
+  if (wind >= 4 || wave >= th.waveFairM || precip >= 40) {
     return {
       level: "まずまず",
       note: "やや風や雨の可能性がありますが釣行可能な目安です。",
@@ -441,7 +481,8 @@ function getEventsForWindow(
 
 function buildTimeWindows(
   timeline: ReturnType<typeof buildTimelineForDate>,
-  tideInfo: ReturnType<typeof extractTideInfo>
+  tideInfo: ReturnType<typeof extractTideInfo>,
+  exposure: Exposure = "moderate"
 ) {
   const { defs, basis } = buildTimeWindowDefs(tideInfo);
 
@@ -450,7 +491,7 @@ function buildTimeWindows(
       const h = Number(entry.time.slice(0, 2));
       return h >= def.start_hour && h <= def.end_hour;
     });
-    const summary = summarizeTimeline(slice);
+    const summary = summarizeTimeline(slice, exposure);
     const events = getEventsForWindow(tideInfo, def.start_hour, def.end_hour);
     return {
       ...def,
@@ -542,6 +583,7 @@ interface ResolvedSpot {
   id: string;
   name: string;
   area: AreaName | null;
+  exposure: Exposure;
   lat: number;
   lon: number;
   pc: number | null;
@@ -569,6 +611,7 @@ function resolveSpotParams(params: {
     id: preset?.id ?? "custom",
     name: preset?.name ?? `指定地点 (${lat}, ${lon})`,
     area: preset?.area ?? null,
+    exposure: preset?.exposure ?? "moderate",
     lat,
     lon,
     pc,
@@ -880,7 +923,8 @@ function buildTimelineForDate(
 }
 
 function summarizeTimeline(
-  timeline: ReturnType<typeof buildTimelineForDate>
+  timeline: ReturnType<typeof buildTimelineForDate>,
+  exposure: Exposure = "moderate"
 ) {
   const tempValues = timeline
     .map((t) => t.temperature_c)
@@ -935,9 +979,11 @@ function summarizeTimeline(
       ? round1(sstValues.reduce((a, b) => a + b, 0) / sstValues.length)
       : null;
 
+  const th = EXPOSURE_THRESHOLDS[exposure];
   const hasLongPeriod =
-    (maxWavePeriodS ?? 0) >= 10 || (maxSwellPeriodS ?? 0) >= 10;
-  const hasMeaningfulWave = (maxWaveM ?? 0) >= 0.5;
+    (maxWavePeriodS ?? 0) >= th.swellPeriodS ||
+    (maxSwellPeriodS ?? 0) >= th.swellPeriodS;
+  const hasMeaningfulWave = (maxWaveM ?? 0) >= th.swellMinWaveM;
   const swellWarning = hasLongPeriod && hasMeaningfulWave;
 
   const baseComfort = evaluateComfort({
@@ -945,11 +991,12 @@ function summarizeTimeline(
     maxGustMs,
     maxWaveM,
     maxPrecipPct,
+    exposure,
   });
   const comfort = swellWarning
     ? {
         ...baseComfort,
-        note: `${baseComfort.note} 長周期のうねり（10秒以上）に注意してください。`,
+        note: `${baseComfort.note} 長周期のうねり（${th.swellPeriodS}秒以上）に注意してください。`,
       }
     : baseComfort;
 
@@ -1081,9 +1128,9 @@ function createMcpServer(): McpServer {
         marineIndexByTime,
         tideContext
       );
-      const summary = summarizeTimeline(timeline);
+      const summary = summarizeTimeline(timeline, target.exposure);
       const tideInfo = extractTideInfo(tideData, targetDate);
-      const windowAnalysis = buildTimeWindows(timeline, tideInfo);
+      const windowAnalysis = buildTimeWindows(timeline, tideInfo, target.exposure);
 
       const payload = {
         spot: target,
@@ -1173,7 +1220,7 @@ function createMcpServer(): McpServer {
           weatherIndexByTime,
           marineIndexByTime
         );
-        const summary = summarizeTimeline(timeline);
+        const summary = summarizeTimeline(timeline, target.exposure);
         return {
           date: d,
           weekday: getWeekdayJa(d),
@@ -1319,7 +1366,7 @@ function createMcpServer(): McpServer {
             const h = Number(entry.time.slice(0, 2));
             return h >= startHour && h <= endHour;
           });
-          const summary = summarizeTimeline(filteredTimeline);
+          const summary = summarizeTimeline(filteredTimeline, spotInfo.exposure);
 
           return {
             spot: spotInfo,

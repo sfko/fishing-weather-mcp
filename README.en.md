@@ -25,8 +25,9 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
 Built-in presets are stored in [data/spots.json](data/spots.json).  
 You can add or replace spots using environment variables:
 
-- `SPOTS_FILE`: Path to a custom spots JSON file (array format; `pc` / `hc` are optional)
+- `SPOTS_FILE`: Path to a custom spots JSON file (array format; `exposure` / `pc` / `hc` are optional)
 - `SPOTS_MODE`: `merge` (default: add to built-ins, overriding matching `id`s) or `replace` (use only the custom file)
+- `exposure`: Spot exposure (`sheltered`: inner bay / `moderate`: standard [default] / `open`: open ocean). Automatically adjusts wave-height and long-period swell warning thresholds.
 
 ```json
 [
