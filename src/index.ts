@@ -471,6 +471,22 @@ function evaluateComfort(params: {
   };
 }
 
+const COMFORT_RANK: Record<string, number> = {
+  良好: 0,
+  まずまず: 1,
+  注意: 2,
+  不向き: 3,
+};
+
+const MAX_COMPARE_SPOTS = 10;
+
+function compareNullableAsc(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
 const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
 function addDays(dateStr: string, offset: number): string {
@@ -607,21 +623,42 @@ async function fetchAllConditions(
   target: ResolvedSpot,
   startDate: string,
   endDate: string,
-  tideRange: "day" | "week"
+  tideRange: "day" | "week",
+  options?: {
+    includeTide?: boolean;
+    tidePromiseCache?: Map<string, Promise<Tide736Response>>;
+  }
 ): Promise<{
   weatherHourly: OpenMeteoWeatherResponse["hourly"];
   marineHourly: OpenMeteoMarineResponse["hourly"];
   tideData: Tide736Response | undefined;
   errors: Record<string, string>;
 }> {
+  const includeTide = options?.includeTide ?? true;
+
+  let tidePromise: Promise<Tide736Response> | null = null;
+  if (includeTide) {
+    if (target.pc !== null && target.hc !== null) {
+      const cacheKey = `${target.pc}:${target.hc}:${startDate}:${tideRange}`;
+      const cached = options?.tidePromiseCache?.get(cacheKey);
+      if (cached) {
+        tidePromise = cached;
+      } else {
+        const p = fetchTide(target.pc, target.hc, startDate, tideRange);
+        options?.tidePromiseCache?.set(cacheKey, p);
+        tidePromise = p;
+      }
+    } else {
+      tidePromise = Promise.reject(
+        new Error("pc と hc が未指定のため潮汐データをスキップしました。")
+      );
+    }
+  }
+
   const [weatherResult, marineResult, tideResult] = await Promise.allSettled([
     fetchWeather(target.lat, target.lon, startDate, endDate),
     fetchMarine(target.lat, target.lon, startDate, endDate),
-    target.pc !== null && target.hc !== null
-      ? fetchTide(target.pc, target.hc, startDate, tideRange)
-      : Promise.reject(
-          new Error("pc と hc が未指定のため潮汐データをスキップしました。")
-        ),
+    tidePromise ?? Promise.resolve(undefined),
   ]);
 
   const errors: Record<string, string> = {};
@@ -649,8 +686,10 @@ async function fetchAllConditions(
   }
 
   const tideData =
-    tideResult.status === "fulfilled" ? tideResult.value : undefined;
-  if (tideResult.status === "rejected") {
+    includeTide && tideResult.status === "fulfilled"
+      ? tideResult.value
+      : undefined;
+  if (includeTide && tideResult.status === "rejected") {
     errors.tide =
       tideResult.reason instanceof Error
         ? tideResult.reason.message
@@ -980,6 +1019,177 @@ function createMcpServer(): McpServer {
         timezone: "Asia/Tokyo",
         daily,
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
+      };
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(payload, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  server.tool(
+    "compare_fishing_spots",
+    "複数スポットまたは指定エリア内の全スポットのコンディションを取得し、釣りやすさ順にランキングして返します。",
+    {
+      spots: z
+        .array(z.enum(SPOT_IDS))
+        .optional()
+        .describe("比較するプリセットスポットIDの配列（list_fishing_spots で確認可能）"),
+      area: z
+        .enum(AREAS)
+        .optional()
+        .describe("比較対象エリア（該当エリア内の全スポットを追加）"),
+      date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, "date は YYYY-MM-DD 形式で指定してください")
+        .optional()
+        .describe("取得対象日（YYYY-MM-DD、省略時は JST の今日）"),
+      start_hour: z
+        .number()
+        .int()
+        .min(0)
+        .max(23)
+        .optional()
+        .describe("評価開始時刻（0〜23、デフォルト 0）"),
+      end_hour: z
+        .number()
+        .int()
+        .min(0)
+        .max(23)
+        .optional()
+        .describe("評価終了時刻（0〜23、デフォルト 23）"),
+      include_tide: z
+        .boolean()
+        .optional()
+        .describe("潮汐情報を含めるか（デフォルト false、同じ港は重複取得しません）"),
+    },
+    async ({ spots, area, date, start_hour, end_hour, include_tide }) => {
+      const startHour = start_hour ?? 0;
+      const endHour = end_hour ?? 23;
+
+      if (startHour > endHour) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "start_hour は end_hour 以下で指定してください。",
+            },
+          ],
+        };
+      }
+
+      const idSet = new Set<SpotId>(spots ?? []);
+      if (area) {
+        for (const s of Object.values(SPOTS)) {
+          if (s.area === area) {
+            idSet.add(s.id);
+          }
+        }
+      }
+
+      const targetIds = Array.from(idSet);
+      if (targetIds.length === 0) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "spots または area の少なくとも一方を指定してください。",
+            },
+          ],
+        };
+      }
+
+      if (targetIds.length > MAX_COMPARE_SPOTS) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `一度に比較できるスポットは最大 ${MAX_COMPARE_SPOTS} 箇所です（指定数: ${targetIds.length}）。`,
+            },
+          ],
+        };
+      }
+
+      const targetDate = date ?? getTodayJst();
+      const includeTide = include_tide ?? false;
+      const tidePromiseCache = new Map<string, Promise<Tide736Response>>();
+
+      const results = await Promise.all(
+        targetIds.map(async (id) => {
+          const spotInfo = SPOTS[id];
+          const { weatherHourly, marineHourly, tideData, errors } =
+            await fetchAllConditions(spotInfo, targetDate, targetDate, "day", {
+              includeTide,
+              tidePromiseCache,
+            });
+
+          const weatherIndexByTime = new Map<string, number>();
+          weatherHourly?.time?.forEach((t, i) => weatherIndexByTime.set(t, i));
+
+          const marineIndexByTime = new Map<string, number>();
+          marineHourly?.time?.forEach((t, i) => marineIndexByTime.set(t, i));
+
+          const fullTimeline = buildTimelineForDate(
+            targetDate,
+            weatherHourly,
+            marineHourly,
+            weatherIndexByTime,
+            marineIndexByTime
+          );
+          const filteredTimeline = fullTimeline.filter((entry) => {
+            const h = Number(entry.time.slice(0, 2));
+            return h >= startHour && h <= endHour;
+          });
+          const summary = summarizeTimeline(filteredTimeline);
+
+          return {
+            spot: spotInfo,
+            ...summary,
+            ...(includeTide ? { tide: extractTideInfo(tideData, targetDate) } : {}),
+            ...(Object.keys(errors).length > 0 ? { errors } : {}),
+          };
+        })
+      );
+
+      results.sort((a, b) => {
+        const rankA = COMFORT_RANK[a.comfort.level] ?? 99;
+        const rankB = COMFORT_RANK[b.comfort.level] ?? 99;
+        if (rankA !== rankB) return rankA - rankB;
+
+        const windCmp = compareNullableAsc(
+          a.max_wind_speed_ms,
+          b.max_wind_speed_ms
+        );
+        if (windCmp !== 0) return windCmp;
+
+        const waveCmp = compareNullableAsc(a.max_wave_height_m, b.max_wave_height_m);
+        if (waveCmp !== 0) return waveCmp;
+
+        return compareNullableAsc(
+          a.max_precipitation_probability_pct,
+          b.max_precipitation_probability_pct
+        );
+      });
+
+      const ranking = results.map((item, idx) => ({
+        rank: idx + 1,
+        ...item,
+      }));
+
+      const payload = {
+        date: targetDate,
+        hours: { start_hour: startHour, end_hour: endHour },
+        timezone: "Asia/Tokyo",
+        count: ranking.length,
+        ranking,
       };
 
       return {

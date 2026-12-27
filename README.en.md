@@ -23,6 +23,9 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
 - `get_fishing_forecast`
   - Returns a multi-day daily summary forecast (`days`: 1–7, default 7; `start_date` defaults to today in JST) for a specified preset spot or arbitrary coordinates.
   - Provides JSON data for each day including min/max temperature, maximum precipitation probability, maximum wind speed/gust, maximum wave height, average sea surface temperature, comfort rating, tide name, high/low tide times, and sunrise/sunset.
+- `compare_fishing_spots`
+  - Compares up to 10 spots specified via `spots` and/or `area` in parallel, returning a ranking sorted by comfort level → max wind speed → max wave height → max precipitation probability.
+  - Supports `start_hour` / `end_hour` (`0`–`23`) to focus on specific time windows and optional `include_tide: true` (deduplicated per harbor).
 
 ## Built-in Fishing Spots (28 Presets)
 
