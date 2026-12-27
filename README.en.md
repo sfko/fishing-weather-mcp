@@ -38,7 +38,8 @@ An MCP server that provides weather, wind, wave, sea surface temperature, and ti
   - Hourly tide level, 1-hour change, and state
 - **Analysis & Ranking**
   - Comfort rating (4 levels: `良好` / `普通` / `注意` / `危険`)
-  - Sunrise/sunset-aligned 5-period time-window analysis and best fishing timing detection (`time_windows` / `best_window`)
+    - Sunrise/sunset-aligned 6 time windows (`深夜` / `朝マヅメ` / `午前` / `午後` / `夕マヅメ` / `夜`)
+    - Calmest window detection (based on comfort, wind, waves, and precipitation probability)
   - Spot comparison ranking — `compare_fishing_spots`
 
 ## Built-in Fishing Spots (28 Presets / `data/spots.json`)

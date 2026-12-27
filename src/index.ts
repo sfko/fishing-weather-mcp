@@ -393,7 +393,7 @@ function parseTimeToMinutes(timeStr: string | null | undefined): number | null {
 }
 
 interface TimeWindowDef {
-  id: "late_night" | "morning" | "daytime" | "evening" | "night";
+  id: "late_night" | "morning" | "forenoon" | "afternoon" | "evening" | "night";
   label: string;
   start_hour: number;
   end_hour: number;
@@ -430,7 +430,8 @@ function buildTimeWindowDefs(tideInfo: ReturnType<typeof extractTideInfo>): {
   const raw: TimeWindowDef[] = [
     { id: "late_night", label: "深夜", start_hour: 0, end_hour: morningStart - 1 },
     { id: "morning", label: "朝マヅメ", start_hour: morningStart, end_hour: morningEnd },
-    { id: "daytime", label: "日中", start_hour: morningEnd + 1, end_hour: eveningStart - 1 },
+    { id: "forenoon", label: "午前", start_hour: morningEnd + 1, end_hour: Math.min(11, eveningStart - 1) },
+    { id: "afternoon", label: "午後", start_hour: Math.max(12, morningEnd + 1), end_hour: eveningStart - 1 },
     { id: "evening", label: "夕マヅメ", start_hour: eveningStart, end_hour: eveningEnd },
     { id: "night", label: "夜", start_hour: eveningEnd + 1, end_hour: 23 },
   ];
