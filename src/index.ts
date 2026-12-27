@@ -223,6 +223,7 @@ interface Tide736Response {
         };
         flood?: TideEvent[];
         edd?: TideEvent[];
+        tide?: TideEvent[];
       }
     >;
   };
@@ -737,12 +738,60 @@ async function fetchAllConditions(
   return { weatherHourly, marineHourly, tideData, errors };
 }
 
+interface TideHourlyContext {
+  byTime: Map<string, number>;
+  threshold: number;
+}
+
+function buildTideHourlyContext(
+  tideData: Tide736Response | undefined,
+  date: string
+): TideHourlyContext | null {
+  const events = tideData?.tide?.chart?.[date]?.tide;
+  if (!events || events.length === 0) {
+    return null;
+  }
+
+  const byTime = new Map<string, number>();
+  let minCm = Infinity;
+  let maxCm = -Infinity;
+
+  for (const e of events) {
+    if (typeof e.cm === "number" && !Number.isNaN(e.cm)) {
+      byTime.set(e.time, e.cm);
+      if (e.cm < minCm) minCm = e.cm;
+      if (e.cm > maxCm) maxCm = e.cm;
+    }
+  }
+
+  if (byTime.size === 0 || !Number.isFinite(minCm) || !Number.isFinite(maxCm)) {
+    return null;
+  }
+
+  const dayRangeCm = maxCm - minCm;
+  const threshold = Math.max(2, dayRangeCm * 0.05);
+  return { byTime, threshold };
+}
+
+function evaluateTideState(
+  deltaCm: number | null,
+  threshold: number
+): string | null {
+  if (deltaCm === null || Number.isNaN(deltaCm)) {
+    return null;
+  }
+  if (deltaCm > threshold) return "上げ潮";
+  if (deltaCm < -threshold) return "下げ潮";
+  return "潮止まり";
+}
+
 function buildTimelineForDate(
   date: string,
   weatherHourly: OpenMeteoWeatherResponse["hourly"],
   marineHourly: OpenMeteoMarineResponse["hourly"],
   weatherIndexByTime: Map<string, number>,
-  marineIndexByTime: Map<string, number>
+  marineIndexByTime: Map<string, number>,
+  tideContext: TideHourlyContext | null = null
 ) {
   return TARGET_HOURS.map((hour) => {
     const hh = String(hour).padStart(2, "0");
@@ -767,6 +816,14 @@ function buildTimelineForDate(
     const pressureChange3h =
       pressureRaw !== null && prevPressureRaw !== null
         ? round1(pressureRaw - prevPressureRaw)
+        : null;
+
+    const nextHh = String(hour + 1).padStart(2, "0");
+    const curTideRaw = tideContext?.byTime.get(`${hh}:00`) ?? null;
+    const nextTideRaw = tideContext?.byTime.get(`${nextHh}:00`) ?? null;
+    const tideDiffRaw =
+      curTideRaw !== null && nextTideRaw !== null
+        ? nextTideRaw - curTideRaw
         : null;
 
     return {
@@ -811,6 +868,12 @@ function buildTimelineForDate(
       sea_surface_temperature_c:
         mIdx !== undefined
           ? round1(marineHourly?.sea_surface_temperature?.[mIdx])
+          : null,
+      tide_cm: curTideRaw !== null ? Math.round(curTideRaw) : null,
+      tide_change_1h_cm: tideDiffRaw !== null ? Math.round(tideDiffRaw) : null,
+      tide_state:
+        tideContext !== null
+          ? evaluateTideState(tideDiffRaw, tideContext.threshold)
           : null,
     };
   });
@@ -1009,12 +1072,14 @@ function createMcpServer(): McpServer {
       const marineIndexByTime = new Map<string, number>();
       marineHourly?.time?.forEach((t, i) => marineIndexByTime.set(t, i));
 
+      const tideContext = buildTideHourlyContext(tideData, targetDate);
       const timeline = buildTimelineForDate(
         targetDate,
         weatherHourly,
         marineHourly,
         weatherIndexByTime,
-        marineIndexByTime
+        marineIndexByTime,
+        tideContext
       );
       const summary = summarizeTimeline(timeline);
       const tideInfo = extractTideInfo(tideData, targetDate);
