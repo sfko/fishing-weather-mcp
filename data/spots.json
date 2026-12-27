@@ -60,7 +60,7 @@
     "hc": 15
   },
   {
-    "id": "ichihara_fishing",
+    "id": "ichihara",
     "name": "市原市海づり施設",
     "area": "千葉湾奥・内房",
     "exposure": "sheltered",
@@ -80,7 +80,7 @@
     "hc": 13
   },
   {
-    "id": "kisarazu_new",
+    "id": "kisarazu",
     "name": "木更津新港",
     "area": "千葉湾奥・内房",
     "exposure": "sheltered",
@@ -90,8 +90,8 @@
     "hc": 12
   },
   {
-    "id": "tateyama_okinoshima",
-    "name": "沖ノ島護岸（館山）",
+    "id": "okinoshima",
+    "name": "沖ノ島護岸",
     "area": "千葉湾奥・内房",
     "exposure": "moderate",
     "lat": 34.9912,
@@ -100,8 +100,8 @@
     "hc": 19
   },
   {
-    "id": "choshi_gaikawa",
-    "name": "銚子外港・黒生港",
+    "id": "choshi",
+    "name": "銚子外港",
     "area": "千葉外房",
     "exposure": "open",
     "lat": 35.7294,
@@ -191,7 +191,7 @@
   },
   {
     "id": "kurihama",
-    "name": "久里浜港・ペリー公園周辺",
+    "name": "久里浜港",
     "area": "三浦・東京湾口",
     "exposure": "moderate",
     "lat": 35.2266,
@@ -220,7 +220,7 @@
     "hc": 19
   },
   {
-    "id": "hiratsuka_surf",
+    "id": "hiratsuka",
     "name": "平塚新港・湘南サーフ",
     "area": "相模湾",
     "exposure": "moderate",
@@ -230,7 +230,7 @@
     "hc": 19
   },
   {
-    "id": "odawara_enoura",
+    "id": "enoura",
     "name": "江之浦港・米神堤防",
     "area": "相模湾",
     "exposure": "moderate",
