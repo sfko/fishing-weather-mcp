@@ -2,10 +2,9 @@
 
 [日本語](README.md) | English
 
-An MCP server that provides weather, wind, wave, sea surface temperature, and tide conditions for major saltwater fishing spots in the Kanto region of Japan (Tokyo, Chiba, Kanagawa, and Ibaraki).  
-It runs as a local MCP server (`stdio`) by default, and can also run as a remote MCP server (Express + `StreamableHTTPServerTransport`, stateless `POST /mcp`) when started with `--http` or `TRANSPORT=http`.
+An MCP server that provides weather, wind, wave, sea surface temperature, and tide conditions for major saltwater fishing spots in the Kanto region of Japan (Tokyo, Chiba, Kanagawa, and Ibaraki).
 
-## Free APIs Used (No API Key Required)
+## APIs Used (No API Key Required)
 
 - **Weather, wind speed/gusts, wind direction, temperature, precipitation probability, sea-level pressure**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
 - **Wave height, swell, wave period, sea surface temperature**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
@@ -18,27 +17,27 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
 | `list_fishing_spots` | `area` (optional) | Returns built-in presets and available areas. Pass an exact Japanese area name in `area` to filter. |
 | `get_fishing_condition` | `spot` or `lat`+`lon` (required), `date`, `pc`, `hc` | Returns hourly data (00:00–23:00), time-window analysis, and tide info for a date (defaults to today in JST). |
 | `get_fishing_forecast` | `spot` or `lat`+`lon` (required), `start_date`, `days` (1–7), `pc`, `hc` | Returns a multi-day daily summary forecast (default 7 days). |
-| `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel, ranked by comfort level → max wind speed → max wave height → max precip probability. |
+| `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel, ranked by comfort level → max wind speed → max wave height → max precipitation probability. |
 
 > `pc` is the prefecture code and `hc` is the harbor code (`date` / `start_date` default to today in JST).
 
-### Returned Data (JSON)
+### Response Fields (JSON)
 
 - **Weather, Wind & Pressure**
   - Weather, min/max temperature, precipitation probability
   - Wind speed, wind gusts, wind direction (16-point Japanese compass)
-  - Sea-level pressure, 3h change, and trend
+  - Sea-level pressure, 3-hour change, and trend
 - **Waves & Sea Surface Temperature**
   - Wave height, swell height, wave period, swell period
-  - Long-period swell warning flag (`swell_warning`, thresholds adjusted by `exposure`)
+  - Long-period swell warning flag
   - Sea surface temperature (average and hourly)
 - **Tides & Sun**
   - Tide name, moon age, high/low tide times, sunrise/sunset
-  - Hourly tide level, 1h change, and state (`tide_cm` / `tide_change_1h_cm` / `tide_state`) — `get_fishing_condition` only
+  - Hourly tide level, 1-hour change, and state
 - **Analysis & Ranking**
-  - Comfort rating (4 levels)
-  - Sunrise/sunset-aligned 5-window analysis and best window (`time_windows` / `best_window`) — `get_fishing_condition` only
-  - Hour-range filter (`start_hour` / `end_hour`: `0`–`23`) and ranking — `compare_fishing_spots` only (`include_tide: true` adds tide info, deduplicated per harbor)
+  - Comfort rating (4 levels: `良好` / `普通` / `注意` / `危険`)
+  - Sunrise/sunset-aligned 5-period analysis and best fishing window (`time_windows` / `best_window`)
+  - Spot comparison ranking — `compare_fishing_spots`
 
 ## Built-in Fishing Spots (28 Presets / `data/spots.json`)
 
@@ -129,10 +128,10 @@ npm run build
 }
 ```
 
-## Remote MCP (Streamable HTTP mode)
+## Remote MCP (Streamable HTTP Mode)
 
 Pass `--http` or set `TRANSPORT=http` to start the HTTP server (listening on `PORT`, default `3000`).  
-To expose it remotely, put it behind your own reverse proxy such as Caddy or Cloudflare Tunnel.
+To expose it remotely, place it behind a reverse proxy such as Caddy or Cloudflare Tunnel.
 
 ```bash
 npm run start:http

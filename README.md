@@ -3,9 +3,8 @@
 日本語 | [English](README.en.md)
 
 関東（東京・千葉・神奈川・茨城）の主要海釣りスポット向けの天気・風・波・潮汐情報を提供する MCP サーバーです。  
-デフォルトはローカル MCP（`stdio`）で動作し、`--http` オプションまたは `TRANSPORT=http` 環境変数を指定するとリモート MCP（Express + `StreamableHTTPServerTransport`、ステートレス `POST /mcp`）として起動できます。
 
-## 利用している無料 API（API キー不要）
+## 利用している API（API キー不要）
 
 - **天気・風速/突風・風向・気温・降水確率・海面気圧**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
 - **波高・うねり・波周期・海面水温**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
@@ -30,15 +29,15 @@
   - 海面気圧・3時間変化量・傾向（`急上昇` / `上昇` / `安定` / `下降` / `急低下`）
 - **波・水温**
   - 波高・うねり高・波周期・うねり周期
-  - 長周期うねり注意フラグ（`swell_warning`、`exposure` に応じて閾値を自動調整）
+  - 長周期うねり注意フラグ
   - 海面水温（平均・毎時）
 - **潮汐・太陽**
   - 潮回り・月齢・満干潮時刻・日の出/日の入り
-  - 毎時の潮位・1時間変化量・上げ下げ判定（`tide_cm` / `tide_change_1h_cm` / `tide_state`）※ `get_fishing_condition` のみ
+  - 毎時の潮位・1時間変化量・上げ下げ判定
 - **評価・分析**
   - 快適度目安（`良好` / `普通` / `注意` / `危険`）
-  - 日の出/日の入り連動の5区分評価とベストタイム（`time_windows` / `best_window`）※ `get_fishing_condition` のみ
-  - 時間帯指定（`start_hour` / `end_hour`: `0`〜`23`）と比較ランキング ※ `compare_fishing_spots` のみ（`include_tide: true` で潮汐を付与、同一港は重複取得なし）
+  - 日の出/日の入り連動の5区分評価と釣行ベストタイム（`time_windows` / `best_window`）
+  - スポット比較ランキング ※ `compare_fishing_spots`
 
 ## 対応スポット（プリセット：全28箇所 / `data/spots.json`）
 
@@ -132,7 +131,7 @@ npm run build
 ## リモート MCP（Streamable HTTP モード）
 
 `--http` または `TRANSPORT=http` を指定すると HTTP サーバーとして起動します（ポートは `PORT` 環境変数、デフォルト `3000`）。  
-リモート公開する場合は、各自で Caddy や Cloudflare Tunnel を使ってリバースプロキシしてください。
+リモート公開する場合は、Caddy や Cloudflare Tunnel を使ってリバースプロキシしてください。
 
 ```bash
 npm run start:http
