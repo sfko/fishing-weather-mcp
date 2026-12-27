@@ -7,8 +7,8 @@
 
 ## 利用している無料 API（API キー不要）
 
-- **天気・風速/突風・風向・気温・降水確率**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
-- **波高・うねり・海面水温**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
+- **天気・風速/突風・風向・気温・降水確率・海面気圧**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
+- **波高・うねり・波周期・海面水温**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
 - **潮汐・潮名・月齢・満干潮・日の出/日の入り**: [tide736.net API](https://tide736.net/)
 
 ## 提供ツール
@@ -16,8 +16,8 @@
 | ツール名 | 主な引数 | 概要・取得内容 |
 | :--- | :--- | :--- |
 | `list_fishing_spots` | `area`（任意） | 関東（東京・千葉・神奈川・茨城）のプリセット一覧と利用可能なエリア一覧を返します。`area` で絞り込み可能。 |
-| `get_fishing_condition` | `spot` または `lat`+`lon`（必須）, `date`, `pc`, `hc` | 指定日（省略時は JST の今日）の 00:00〜23:00 毎時データ、最低/最高気温、最大風速/突風、波高、海面水温（平均・時間帯別）、快適度目安、日の出/日の入り連動の時間帯別評価（`time_windows` / `best_window`）、潮回り、満干潮時刻、日の出/日の入りを JSON で返します（風向は日本語16方位）。`pc` は都道府県コード、`hc` は港コード。 |
-| `get_fishing_forecast` | `spot` または `lat`+`lon`（必須）, `start_date`, `days` (1〜7), `pc`, `hc` | 複数日（デフォルト 7 日）の日別サマリー予報（最低/最高気温、最大降水確率、最大風速/突風、最大波高、平均海面水温、快適度目安、潮汐情報）を JSON で返します。 |
+| `get_fishing_condition` | `spot` または `lat`+`lon`（必須）, `date`, `pc`, `hc` | 指定日（省略時は JST の今日）の 00:00〜23:00 毎時データ、最低/最高気温、気圧（3時間変化量・傾向）、最大風速/突風、波高・波周期（長周期うねり注意フラグ）、海面水温（平均・時間帯別）、快適度目安、日の出/日の入り連動の時間帯別評価（`time_windows` / `best_window`）、潮回り、満干潮時刻、日の出/日の入りを JSON で返します（風向は日本語16方位）。`pc` は都道府県コード、`hc` は港コード。 |
+| `get_fishing_forecast` | `spot` または `lat`+`lon`（必須）, `start_date`, `days` (1〜7), `pc`, `hc` | 複数日（デフォルト 7 日）の日別サマリー予報（最低/最高気温、気圧、最大降水確率、最大風速/突風、最大波高・波周期・うねり注意、平均海面水温、快適度目安、潮汐情報）を JSON で返します。 |
 | `compare_fishing_spots` | `spots` または `area`（必須）, `date`, `start_hour`, `end_hour`, `include_tide` | 複数スポットまたはエリア内の全スポット（最大 10 箇所）を並列比較し、快適度 → 最大風速 → 最大波高 → 最大降水確率の順にランキングして返します。`start_hour` / `end_hour`（`0`〜`23`）で評価時間帯を指定可能。`include_tide: true` で潮汐情報も付与（同一港は重複取得なし）。 |
 
 ## 対応スポット（プリセット：全28箇所）

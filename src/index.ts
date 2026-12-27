@@ -361,6 +361,7 @@ interface OpenMeteoWeatherResponse {
     wind_speed_10m?: (number | null)[];
     wind_gusts_10m?: (number | null)[];
     wind_direction_10m?: (number | null)[];
+    pressure_msl?: (number | null)[];
   };
 }
 
@@ -369,6 +370,8 @@ interface OpenMeteoMarineResponse {
     time?: string[];
     wave_height?: (number | null)[];
     swell_wave_height?: (number | null)[];
+    wave_period?: (number | null)[];
+    swell_wave_period?: (number | null)[];
     sea_surface_temperature?: (number | null)[];
   };
 }
@@ -676,6 +679,31 @@ function buildTimeWindows(
 
 const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
+function evaluatePressureTrend(diff: number | null): string | null {
+  if (diff === null || Number.isNaN(diff)) {
+    return null;
+  }
+  if (diff <= -3.0) return "急低下";
+  if (diff <= -1.0) return "下降";
+  if (diff >= 3.0) return "急上昇";
+  if (diff >= 1.0) return "上昇";
+  return "安定";
+}
+
+function shiftDateHourKey(
+  dateStr: string,
+  hour: number,
+  deltaHours: number
+): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, hour + deltaHours));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  const hh = String(dt.getUTCHours()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}T${hh}:00`;
+}
+
 function addDays(dateStr: string, offset: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + offset));
@@ -752,6 +780,7 @@ async function fetchWeather(
       "wind_speed_10m",
       "wind_gusts_10m",
       "wind_direction_10m",
+      "pressure_msl",
     ].join(","),
     wind_speed_unit: "ms",
     timezone: "Asia/Tokyo",
@@ -772,7 +801,8 @@ async function fetchMarine(
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
-    hourly: "wave_height,swell_wave_height,sea_surface_temperature",
+    hourly:
+      "wave_height,swell_wave_height,wave_period,swell_wave_period,sea_surface_temperature",
     timezone: "Asia/Tokyo",
     start_date: startDate,
     end_date: endDate,
@@ -905,6 +935,18 @@ function buildTimelineForDate(
       wIdx !== undefined
         ? weatherHourly?.wind_direction_10m?.[wIdx] ?? null
         : null;
+    const pressureRaw =
+      wIdx !== undefined ? weatherHourly?.pressure_msl?.[wIdx] ?? null : null;
+    const prevKey = shiftDateHourKey(date, hour, -3);
+    const prevWIdx = weatherIndexByTime.get(prevKey);
+    const prevPressureRaw =
+      prevWIdx !== undefined
+        ? weatherHourly?.pressure_msl?.[prevWIdx] ?? null
+        : null;
+    const pressureChange3h =
+      pressureRaw !== null && prevPressureRaw !== null
+        ? round1(pressureRaw - prevPressureRaw)
+        : null;
 
     return {
       time: `${hh}:00`,
@@ -917,6 +959,9 @@ function buildTimelineForDate(
         wIdx !== undefined
           ? weatherHourly?.precipitation_probability?.[wIdx] ?? null
           : null,
+      pressure_hpa: round1(pressureRaw),
+      pressure_change_3h_hpa: pressureChange3h,
+      pressure_trend_3h: evaluatePressureTrend(pressureChange3h),
       wind_speed_ms:
         wIdx !== undefined
           ? round1(weatherHourly?.wind_speed_10m?.[wIdx])
@@ -934,6 +979,14 @@ function buildTimelineForDate(
         mIdx !== undefined
           ? round1(marineHourly?.swell_wave_height?.[mIdx])
           : null,
+      wave_period_s:
+        mIdx !== undefined
+          ? round1(marineHourly?.wave_period?.[mIdx])
+          : null,
+      swell_wave_period_s:
+        mIdx !== undefined
+          ? round1(marineHourly?.swell_wave_period?.[mIdx])
+          : null,
       sea_surface_temperature_c:
         mIdx !== undefined
           ? round1(marineHourly?.sea_surface_temperature?.[mIdx])
@@ -948,6 +1001,12 @@ function summarizeTimeline(
   const tempValues = timeline
     .map((t) => t.temperature_c)
     .filter((v): v is number => v !== null);
+  const pressureValues = timeline
+    .map((t) => t.pressure_hpa)
+    .filter((v): v is number => v !== null);
+  const pressureChangeValues = timeline
+    .map((t) => t.pressure_change_3h_hpa)
+    .filter((v): v is number => v !== null);
   const windValues = timeline
     .map((t) => t.wind_speed_ms)
     .filter((v): v is number => v !== null);
@@ -956,6 +1015,12 @@ function summarizeTimeline(
     .filter((v): v is number => v !== null);
   const waveValues = timeline
     .map((t) => t.wave_height_m)
+    .filter((v): v is number => v !== null);
+  const wavePeriodValues = timeline
+    .map((t) => t.wave_period_s)
+    .filter((v): v is number => v !== null);
+  const swellPeriodValues = timeline
+    .map((t) => t.swell_wave_period_s)
     .filter((v): v is number => v !== null);
   const precipValues = timeline
     .map((t) => t.precipitation_probability_pct)
@@ -966,9 +1031,19 @@ function summarizeTimeline(
 
   const tempMinC = tempValues.length > 0 ? Math.min(...tempValues) : null;
   const tempMaxC = tempValues.length > 0 ? Math.max(...tempValues) : null;
+  const pressureMinHpa =
+    pressureValues.length > 0 ? Math.min(...pressureValues) : null;
+  const pressureMaxHpa =
+    pressureValues.length > 0 ? Math.max(...pressureValues) : null;
+  const minPressureChange3hHpa =
+    pressureChangeValues.length > 0 ? Math.min(...pressureChangeValues) : null;
   const maxWindMs = windValues.length > 0 ? Math.max(...windValues) : null;
   const maxGustMs = gustValues.length > 0 ? Math.max(...gustValues) : null;
   const maxWaveM = waveValues.length > 0 ? Math.max(...waveValues) : null;
+  const maxWavePeriodS =
+    wavePeriodValues.length > 0 ? Math.max(...wavePeriodValues) : null;
+  const maxSwellPeriodS =
+    swellPeriodValues.length > 0 ? Math.max(...swellPeriodValues) : null;
   const maxPrecipPct =
     precipValues.length > 0 ? Math.max(...precipValues) : null;
   const avgSstC =
@@ -976,20 +1051,39 @@ function summarizeTimeline(
       ? round1(sstValues.reduce((a, b) => a + b, 0) / sstValues.length)
       : null;
 
+  const hasLongPeriod =
+    (maxWavePeriodS ?? 0) >= 10 || (maxSwellPeriodS ?? 0) >= 10;
+  const hasMeaningfulWave = (maxWaveM ?? 0) >= 0.5;
+  const swellWarning = hasLongPeriod && hasMeaningfulWave;
+
+  const baseComfort = evaluateComfort({
+    maxWindMs,
+    maxGustMs,
+    maxWaveM,
+    maxPrecipPct,
+  });
+  const comfort = swellWarning
+    ? {
+        ...baseComfort,
+        note: `${baseComfort.note} 長周期のうねり（10秒以上）に注意してください。`,
+      }
+    : baseComfort;
+
   return {
     temp_min_c: tempMinC,
     temp_max_c: tempMaxC,
+    pressure_min_hpa: pressureMinHpa,
+    pressure_max_hpa: pressureMaxHpa,
+    min_pressure_change_3h_hpa: minPressureChange3hHpa,
     max_wind_speed_ms: maxWindMs,
     max_wind_gust_ms: maxGustMs,
     max_wave_height_m: maxWaveM,
+    max_wave_period_s: maxWavePeriodS,
+    max_swell_wave_period_s: maxSwellPeriodS,
+    swell_warning: swellWarning,
     max_precipitation_probability_pct: maxPrecipPct,
     avg_sea_surface_temperature_c: avgSstC,
-    comfort: evaluateComfort({
-      maxWindMs,
-      maxGustMs,
-      maxWaveM,
-      maxPrecipPct,
-    }),
+    comfort,
   };
 }
 
