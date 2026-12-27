@@ -13,12 +13,32 @@
 
 ## 提供ツール
 
-| ツール名 | 主な引数 | 概要・取得内容 |
+| ツール名 | 主な引数 | 概要 |
 | :--- | :--- | :--- |
-| `list_fishing_spots` | `area`（任意） | 関東（東京・千葉・神奈川・茨城）のプリセット一覧と利用可能なエリア一覧を返します。`area` で絞り込み可能。 |
-| `get_fishing_condition` | `spot` または `lat`+`lon`（必須）, `date`, `pc`, `hc` | 指定日（省略時は JST の今日）の 00:00〜23:00 毎時データ、最低/最高気温、気圧（3時間変化量・傾向）、最大風速/突風、波高・波周期（長周期うねり注意フラグ）、海面水温（平均・時間帯別）、毎時潮位・上げ下げ判定（`tide_cm` / `tide_change_1h_cm` / `tide_state`）、快適度目安、日の出/日の入り連動の時間帯別評価（`time_windows` / `best_window`）、潮回り、満干潮時刻、日の出/日の入りを JSON で返します（風向は日本語16方位）。`pc` は都道府県コード、`hc` は港コード。 |
-| `get_fishing_forecast` | `spot` または `lat`+`lon`（必須）, `start_date`, `days` (1〜7), `pc`, `hc` | 複数日（デフォルト 7 日）の日別サマリー予報（最低/最高気温、気圧、最大降水確率、最大風速/突風、最大波高・波周期・うねり注意、平均海面水温、快適度目安、潮汐情報）を JSON で返します。 |
-| `compare_fishing_spots` | `spots` または `area`（必須）, `date`, `start_hour`, `end_hour`, `include_tide` | 複数スポットまたはエリア内の全スポット（最大 10 箇所）を並列比較し、快適度 → 最大風速 → 最大波高 → 最大降水確率の順にランキングして返します。`start_hour` / `end_hour`（`0`〜`23`）で評価時間帯を指定可能。`include_tide: true` で潮汐情報も付与（同一港は重複取得なし）。 |
+| `list_fishing_spots` | `area`（任意） | プリセットスポット一覧と利用可能なエリア一覧を返します。`area` で絞り込み可能。 |
+| `get_fishing_condition` | `spot` または `lat`+`lon`（必須）, `date`, `pc`, `hc` | 指定日（省略時は JST の今日）の毎時データ（00:00〜23:00）と時間帯別評価・潮汐情報を返します。 |
+| `get_fishing_forecast` | `spot` または `lat`+`lon`（必須）, `start_date`, `days` (1〜7), `pc`, `hc` | 複数日（デフォルト 7 日）の日別サマリー予報を返します。 |
+| `compare_fishing_spots` | `spots` または `area`（必須）, `date`, `start_hour`, `end_hour`, `include_tide` | 最大 10 箇所を並列比較し、快適度 → 最大風速 → 最大波高 → 最大降水確率の順にランキングします。 |
+
+> `pc` は都道府県コード、`hc` は港コードです（`date` / `start_date` 省略時は JST の今日）。
+
+### 主な取得内容（JSON）
+
+- **天気・風・気圧**
+  - 天気・気温（最低/最高）・降水確率
+  - 風速・突風・風向（日本語16方位）
+  - 海面気圧・3時間変化量・傾向（`急上昇` / `上昇` / `安定` / `下降` / `急低下`）
+- **波・水温**
+  - 波高・うねり高・波周期・うねり周期
+  - 長周期うねり注意フラグ（`swell_warning`、`exposure` に応じて閾値を自動調整）
+  - 海面水温（平均・毎時）
+- **潮汐・太陽**
+  - 潮回り・月齢・満干潮時刻・日の出/日の入り
+  - 毎時の潮位・1時間変化量・上げ下げ判定（`tide_cm` / `tide_change_1h_cm` / `tide_state`）※ `get_fishing_condition` のみ
+- **評価・分析**
+  - 快適度目安（`良好` / `まずまず` / `注意` / `不向き`）
+  - 日の出/日の入り連動の5区分評価とベストタイム（`time_windows` / `best_window`）※ `get_fishing_condition` のみ
+  - 時間帯指定（`start_hour` / `end_hour`: `0`〜`23`）と比較ランキング ※ `compare_fishing_spots` のみ（`include_tide: true` で潮汐を付与、同一港は重複取得なし）
 
 ## 対応スポット（プリセット：全28箇所 / `data/spots.json`）
 

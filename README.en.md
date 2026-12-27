@@ -13,12 +13,32 @@ It runs as a local MCP server (`stdio`) by default, and can also run as a remote
 
 ## Available Tools
 
-| Tool | Main Arguments | Description |
+| Tool | Main Arguments | Overview |
 | :--- | :--- | :--- |
-| `list_fishing_spots` | `area` (optional) | Returns built-in Kanto (Tokyo, Chiba, Kanagawa, Ibaraki) fishing spot presets and available areas. Pass an exact Japanese area name in `area` to filter. |
-| `get_fishing_condition` | `spot` or `lat`+`lon` (required), `date`, `pc`, `hc` | Returns hourly data (00:00–23:00) for a date (defaults to today in JST) including min/max temp, pressure (3h change & trend), max wind/gust, wave height & period (with long-period swell warning), sea surface temp (avg & hourly), hourly tide level & state (`tide_cm` / `tide_change_1h_cm` / `tide_state`), comfort rating, sunrise/sunset-aligned time-window analysis (`time_windows` / `best_window`), tide name, high/low tides, and sunrise/sunset in JSON (16-point Japanese wind directions). `pc` is prefecture code and `hc` is harbor code. |
-| `get_fishing_forecast` | `spot` or `lat`+`lon` (required), `start_date`, `days` (1–7), `pc`, `hc` | Returns a multi-day daily summary forecast (default 7 days) with min/max temp, pressure, max precip probability, max wind/gust, max wave height & period (with swell warning), avg sea surface temp, comfort rating, and tide info in JSON. |
-| `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel via `spots` and/or `area`, ranked by comfort level → max wind speed → max wave height → max precip probability. Supports `start_hour` / `end_hour` (`0`–`23`) and `include_tide: true` (deduplicated per harbor). |
+| `list_fishing_spots` | `area` (optional) | Returns built-in presets and available areas. Pass an exact Japanese area name in `area` to filter. |
+| `get_fishing_condition` | `spot` or `lat`+`lon` (required), `date`, `pc`, `hc` | Returns hourly data (00:00–23:00), time-window analysis, and tide info for a date (defaults to today in JST). |
+| `get_fishing_forecast` | `spot` or `lat`+`lon` (required), `start_date`, `days` (1–7), `pc`, `hc` | Returns a multi-day daily summary forecast (default 7 days). |
+| `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel, ranked by comfort level → max wind speed → max wave height → max precip probability. |
+
+> `pc` is the prefecture code and `hc` is the harbor code (`date` / `start_date` default to today in JST).
+
+### Returned Data (JSON)
+
+- **Weather, Wind & Pressure**
+  - Weather, min/max temperature, precipitation probability
+  - Wind speed, wind gusts, wind direction (16-point Japanese compass)
+  - Sea-level pressure, 3h change, and trend
+- **Waves & Sea Surface Temperature**
+  - Wave height, swell height, wave period, swell period
+  - Long-period swell warning flag (`swell_warning`, thresholds adjusted by `exposure`)
+  - Sea surface temperature (average and hourly)
+- **Tides & Sun**
+  - Tide name, moon age, high/low tide times, sunrise/sunset
+  - Hourly tide level, 1h change, and state (`tide_cm` / `tide_change_1h_cm` / `tide_state`) — `get_fishing_condition` only
+- **Analysis & Ranking**
+  - Comfort rating (4 levels)
+  - Sunrise/sunset-aligned 5-window analysis and best window (`time_windows` / `best_window`) — `get_fishing_condition` only
+  - Hour-range filter (`start_hour` / `end_hour`: `0`–`23`) and ranking — `compare_fishing_spots` only (`include_tide: true` adds tide info, deduplicated per harbor)
 
 ## Built-in Fishing Spots (28 Presets / `data/spots.json`)
 
