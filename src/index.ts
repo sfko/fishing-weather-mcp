@@ -368,6 +368,7 @@ interface OpenMeteoMarineResponse {
     time?: string[];
     wave_height?: (number | null)[];
     swell_wave_height?: (number | null)[];
+    sea_surface_temperature?: (number | null)[];
   };
 }
 
@@ -513,7 +514,7 @@ async function fetchMarine(
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
-    hourly: "wave_height,swell_wave_height",
+    hourly: "wave_height,swell_wave_height,sea_surface_temperature",
     timezone: "Asia/Tokyo",
     start_date: date,
     end_date: date,
@@ -579,7 +580,7 @@ function createMcpServer(): McpServer {
 
   server.tool(
     "get_fishing_condition",
-    "指定した釣りスポット（または任意の座標）と日付の天気・風・波・潮汐情報を取得します。",
+    "指定した釣りスポット（または任意の座標）と日付の天気・風・波・水温・潮汐情報を取得します。",
     {
       spot: z
         .enum(SPOT_IDS)
@@ -700,6 +701,10 @@ function createMcpServer(): McpServer {
             mIdx !== undefined
               ? round1(marineHourly?.swell_wave_height?.[mIdx])
               : null,
+          sea_surface_temperature_c:
+            mIdx !== undefined
+              ? round1(marineHourly?.sea_surface_temperature?.[mIdx])
+              : null,
         };
       });
 
@@ -715,12 +720,19 @@ function createMcpServer(): McpServer {
       const precipValues = timeline
         .map((t) => t.precipitation_probability_pct)
         .filter((v): v is number => v !== null);
+      const sstValues = timeline
+        .map((t) => t.sea_surface_temperature_c)
+        .filter((v): v is number => v !== null);
 
       const maxWindMs = windValues.length > 0 ? Math.max(...windValues) : null;
       const maxGustMs = gustValues.length > 0 ? Math.max(...gustValues) : null;
       const maxWaveM = waveValues.length > 0 ? Math.max(...waveValues) : null;
       const maxPrecipPct =
         precipValues.length > 0 ? Math.max(...precipValues) : null;
+      const avgSstC =
+        sstValues.length > 0
+          ? round1(sstValues.reduce((a, b) => a + b, 0) / sstValues.length)
+          : null;
 
       let tideInfo: {
         harbor_name: string | null;
@@ -773,6 +785,7 @@ function createMcpServer(): McpServer {
           max_wind_gust_ms: maxGustMs,
           max_wave_height_m: maxWaveM,
           max_precipitation_probability_pct: maxPrecipPct,
+          avg_sea_surface_temperature_c: avgSstC,
           comfort: evaluateComfort({
             maxWindMs,
             maxGustMs,

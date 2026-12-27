@@ -6,7 +6,7 @@
 ## 利用している無料 API（API キー不要）
 
 - **天気・風速/突風・風向・気温・降水確率**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
-- **波高・うねり**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
+- **波高・うねり・海面水温**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
 - **潮汐・潮名・月齢・満干潮・日の出/日の入り**: [tide736.net API](https://tide736.net/)
 
 ## 提供ツール
@@ -16,7 +16,7 @@
   - 任意の `area` 引数を指定すると該当エリアのスポットのみに絞り込めます。
 - `get_fishing_condition`
   - 指定したスポット（または任意の緯度・経度・都道府県コード・港コード）と日付（省略時は JST の今日）の釣行コンディションを返します。
-  - 04:00〜21:00 の3時間おき（`04:00`, `07:00`, `10:00`, `13:00`, `16:00`, `19:00`, `21:00`）の推移、最大風速、最大突風、簡易快適度目安、波高、潮回り、満干潮時刻、日の出/日の入りを JSON で取得できます。
+  - 04:00〜21:00 の3時間おき（`04:00`, `07:00`, `10:00`, `13:00`, `16:00`, `19:00`, `21:00`）の推移、最大風速、最大突風、簡易快適度目安、波高、海面水温（平均・時間帯別）、潮回り、満干潮時刻、日の出/日の入りを JSON で取得できます。
   - 風向は日本語の16方位に変換されます。
 
 ## 対応スポット（プリセット：全28箇所）
