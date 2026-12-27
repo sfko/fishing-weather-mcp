@@ -161,3 +161,7 @@ mcp.example.com {
     reverse_proxy localhost:3000
 }
 ```
+
+## ライセンス
+
+[MIT](LICENSE)

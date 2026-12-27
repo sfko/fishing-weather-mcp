@@ -2,6 +2,8 @@
   "name": "fishing-weather-mcp",
   "version": "1.0.0",
   "description": "MCP server providing weather, wind, wave, and tide conditions for Kanto fishing spots (stdio default, optional Streamable HTTP).",
+  "license": "MIT",
+  "author": "sfko (https://github.com/sfko)",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
