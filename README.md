@@ -6,9 +6,11 @@
 
 ## 利用している API（API キー不要）
 
-- **天気・風速/突風・風向・気温・降水確率・海面気圧**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
-- **波高・うねり・波周期・海面水温**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
-- **潮汐・潮名・月齢・満干潮・日の出/日の入り**: [tide736.net API](https://tide736.net/)
+| API | 取得データ | 主なパラメータ |
+| :--- | :--- | :--- |
+| [Open-Meteo Weather API](https://open-meteo.com/) | 天気・風速/突風・風向・気温・降水確率・海面気圧 | `wind_speed_unit=ms`, `timezone=Asia/Tokyo` |
+| [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) | 波高・うねり・波周期・海面水温 | `timezone=Asia/Tokyo` |
+| [tide736.net API](https://tide736.net/) | 潮汐・潮名・月齢・満干潮・日の出/日の入り | `rg=day` / `week` |
 
 ## 提供ツール
 
@@ -19,7 +21,7 @@
 | `get_fishing_forecast` | `spot` または `lat`+`lon`（必須）, `start_date`, `days` (1〜7), `pc`, `hc` | 複数日（デフォルト 7 日）の日別サマリー予報を返します。 |
 | `compare_fishing_spots` | `spots` または `area`（必須）, `date`, `start_hour`, `end_hour`, `include_tide` | 最大 10 箇所を並列比較し、快適度 → 最大風速 → 最大波高 → 最大降水確率の順にランキングします。 |
 
-> `pc` は都道府県コード、`hc` は港コードです（`date` / `start_date` 省略時は JST の今日）。
+> `pc` (都道府県コード), `hc` (港コード) は tide736.net API で使用されている独自のコードです。
 
 ### 主な取得内容（JSON）
 
@@ -36,7 +38,7 @@
   - 毎時の潮位・1時間変化量・上げ下げ判定
 - **評価・分析**
   - 快適度目安（`良好` / `普通` / `注意` / `危険`）
-  - 日の出/日の入り連動の5区分評価と釣行ベストタイム（`time_windows` / `best_window`）
+  - 日の出/日の入り連動の時間帯5区分の評価と釣行ベストタイミング判定（`time_windows` / `best_window`）
   - スポット比較ランキング ※ `compare_fishing_spots`
 
 ## 対応スポット（プリセット：全28箇所 / `data/spots.json`）

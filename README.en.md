@@ -6,9 +6,11 @@ An MCP server that provides weather, wind, wave, sea surface temperature, and ti
 
 ## APIs Used (No API Key Required)
 
-- **Weather, wind speed/gusts, wind direction, temperature, precipitation probability, sea-level pressure**: [Open-Meteo Weather API](https://open-meteo.com/) (`wind_speed_unit=ms`, `timezone=Asia/Tokyo`)
-- **Wave height, swell, wave period, sea surface temperature**: [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) (`timezone=Asia/Tokyo`)
-- **Tides, tide name, moon age, high/low tides, sunrise/sunset**: [tide736.net API](https://tide736.net/)
+| API | Data Provided | Key Parameters |
+| :--- | :--- | :--- |
+| [Open-Meteo Weather API](https://open-meteo.com/) | Weather, wind speed/gusts, wind direction, temperature, precipitation probability, sea-level pressure | `wind_speed_unit=ms`, `timezone=Asia/Tokyo` |
+| [Open-Meteo Marine API](https://open-meteo.com/en/docs/marine-weather-api) | Wave height, swell, wave period, sea surface temperature | `timezone=Asia/Tokyo` |
+| [tide736.net API](https://tide736.net/) | Tides, tide name, moon age, high/low tides, sunrise/sunset | `rg=day` / `week` |
 
 ## Available Tools
 
@@ -19,7 +21,7 @@ An MCP server that provides weather, wind, wave, sea surface temperature, and ti
 | `get_fishing_forecast` | `spot` or `lat`+`lon` (required), `start_date`, `days` (1–7), `pc`, `hc` | Returns a multi-day daily summary forecast (default 7 days). |
 | `compare_fishing_spots` | `spots` or `area` (required), `date`, `start_hour`, `end_hour`, `include_tide` | Compares up to 10 spots in parallel, ranked by comfort level → max wind speed → max wave height → max precipitation probability. |
 
-> `pc` is the prefecture code and `hc` is the harbor code (`date` / `start_date` default to today in JST).
+> `pc` (prefecture code) and `hc` (harbor code) are custom codes used by the tide736.net API.
 
 ### Response Fields (JSON)
 
@@ -36,7 +38,7 @@ An MCP server that provides weather, wind, wave, sea surface temperature, and ti
   - Hourly tide level, 1-hour change, and state
 - **Analysis & Ranking**
   - Comfort rating (4 levels: `良好` / `普通` / `注意` / `危険`)
-  - Sunrise/sunset-aligned 5-period analysis and best fishing window (`time_windows` / `best_window`)
+  - Sunrise/sunset-aligned 5-period time-window analysis and best fishing timing detection (`time_windows` / `best_window`)
   - Spot comparison ranking — `compare_fishing_spots`
 
 ## Built-in Fishing Spots (28 Presets / `data/spots.json`)
