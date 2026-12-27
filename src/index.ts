@@ -487,6 +487,193 @@ function compareNullableAsc(a: number | null, b: number | null): number {
   return a - b;
 }
 
+function compareConditionSummaries(
+  a: {
+    comfort: { level: string };
+    max_wind_speed_ms: number | null;
+    max_wave_height_m: number | null;
+    max_precipitation_probability_pct: number | null;
+  },
+  b: {
+    comfort: { level: string };
+    max_wind_speed_ms: number | null;
+    max_wave_height_m: number | null;
+    max_precipitation_probability_pct: number | null;
+  }
+): number {
+  const rankA = COMFORT_RANK[a.comfort.level] ?? 99;
+  const rankB = COMFORT_RANK[b.comfort.level] ?? 99;
+  if (rankA !== rankB) return rankA - rankB;
+
+  const windCmp = compareNullableAsc(a.max_wind_speed_ms, b.max_wind_speed_ms);
+  if (windCmp !== 0) return windCmp;
+
+  const waveCmp = compareNullableAsc(a.max_wave_height_m, b.max_wave_height_m);
+  if (waveCmp !== 0) return waveCmp;
+
+  return compareNullableAsc(
+    a.max_precipitation_probability_pct,
+    b.max_precipitation_probability_pct
+  );
+}
+
+function parseTimeToMinutes(timeStr: string | null | undefined): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+interface TimeWindowDef {
+  id: "late_night" | "morning" | "daytime" | "evening" | "night";
+  label: string;
+  start_hour: number;
+  end_hour: number;
+}
+
+function buildTimeWindowDefs(tideInfo: ReturnType<typeof extractTideInfo>): {
+  defs: TimeWindowDef[];
+  basis: "sunrise_sunset" | "fixed";
+} {
+  const sunriseMin = parseTimeToMinutes(tideInfo?.sunrise);
+  const sunsetMin = parseTimeToMinutes(tideInfo?.sunset);
+
+  let morningStart = 4;
+  let morningEnd = 8;
+  let eveningStart = 16;
+  let eveningEnd = 19;
+  let basis: "sunrise_sunset" | "fixed" = "fixed";
+
+  if (sunriseMin !== null && sunsetMin !== null) {
+    const mStart = Math.max(0, Math.floor((sunriseMin - 60) / 60));
+    const mEnd = Math.min(23, Math.ceil((sunriseMin + 60) / 60));
+    const eStart = Math.max(0, Math.floor((sunsetMin - 60) / 60));
+    const eEnd = Math.min(23, Math.ceil((sunsetMin + 60) / 60));
+
+    if (mEnd < eStart) {
+      morningStart = mStart;
+      morningEnd = mEnd;
+      eveningStart = eStart;
+      eveningEnd = eEnd;
+      basis = "sunrise_sunset";
+    }
+  }
+
+  const raw: TimeWindowDef[] = [
+    { id: "late_night", label: "深夜", start_hour: 0, end_hour: morningStart - 1 },
+    { id: "morning", label: "朝マヅメ", start_hour: morningStart, end_hour: morningEnd },
+    { id: "daytime", label: "日中", start_hour: morningEnd + 1, end_hour: eveningStart - 1 },
+    { id: "evening", label: "夕マヅメ", start_hour: eveningStart, end_hour: eveningEnd },
+    { id: "night", label: "夜", start_hour: eveningEnd + 1, end_hour: 23 },
+  ];
+
+  return {
+    defs: raw.filter((d) => d.start_hour <= d.end_hour),
+    basis,
+  };
+}
+
+function getEventsForWindow(
+  tideInfo: ReturnType<typeof extractTideInfo>,
+  startHour: number,
+  endHour: number
+): string[] {
+  if (!tideInfo) return [];
+  const candidates: { minutes: number; label: string }[] = [];
+
+  const sunriseMin = parseTimeToMinutes(tideInfo.sunrise);
+  if (sunriseMin !== null) {
+    candidates.push({ minutes: sunriseMin, label: `日の出 ${tideInfo.sunrise}` });
+  }
+  const sunsetMin = parseTimeToMinutes(tideInfo.sunset);
+  if (sunsetMin !== null) {
+    candidates.push({ minutes: sunsetMin, label: `日の入り ${tideInfo.sunset}` });
+  }
+  for (const h of tideInfo.high_tides) {
+    const mins = parseTimeToMinutes(h.time);
+    if (mins !== null) {
+      candidates.push({ minutes: mins, label: `満潮 ${h.time} (${h.cm}cm)` });
+    }
+  }
+  for (const l of tideInfo.low_tides) {
+    const mins = parseTimeToMinutes(l.time);
+    if (mins !== null) {
+      candidates.push({ minutes: mins, label: `干潮 ${l.time} (${l.cm}cm)` });
+    }
+  }
+
+  return candidates
+    .filter((c) => {
+      const h = Math.floor(c.minutes / 60);
+      return h >= startHour && h <= endHour;
+    })
+    .sort((a, b) => a.minutes - b.minutes)
+    .map((c) => c.label);
+}
+
+function buildTimeWindows(
+  timeline: ReturnType<typeof buildTimelineForDate>,
+  tideInfo: ReturnType<typeof extractTideInfo>
+) {
+  const { defs, basis } = buildTimeWindowDefs(tideInfo);
+
+  const timeWindows = defs.map((def) => {
+    const slice = timeline.filter((entry) => {
+      const h = Number(entry.time.slice(0, 2));
+      return h >= def.start_hour && h <= def.end_hour;
+    });
+    const summary = summarizeTimeline(slice);
+    const events = getEventsForWindow(tideInfo, def.start_hour, def.end_hour);
+    return {
+      ...def,
+      ...summary,
+      events,
+    };
+  });
+
+  let bestWindow: {
+    id: TimeWindowDef["id"];
+    label: string;
+    start_hour: number;
+    end_hour: number;
+    comfort: { level: string; note: string };
+    events: string[];
+    reason: string;
+  } | null = null;
+
+  if (timeWindows.length > 0) {
+    const sorted = [...timeWindows].sort(compareConditionSummaries);
+    const best = sorted[0];
+    const parts: string[] = [];
+    if (best.max_wind_speed_ms !== null) {
+      parts.push(`最大風速 ${best.max_wind_speed_ms}m/s`);
+    }
+    if (best.max_wave_height_m !== null) {
+      parts.push(`最大波高 ${best.max_wave_height_m}m`);
+    }
+    if (best.max_precipitation_probability_pct !== null) {
+      parts.push(`最大降水確率 ${best.max_precipitation_probability_pct}%`);
+    }
+    bestWindow = {
+      id: best.id,
+      label: best.label,
+      start_hour: best.start_hour,
+      end_hour: best.end_hour,
+      comfort: best.comfort,
+      events: best.events,
+      reason:
+        parts.length > 0
+          ? `${parts.join("・")}で最も穏やかな時間帯です。`
+          : "最も条件が良い時間帯です。",
+    };
+  }
+
+  return { basis, time_windows: timeWindows, best_window: bestWindow };
+}
+
 const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
 function addDays(dateStr: string, offset: number): string {
@@ -916,12 +1103,16 @@ function createMcpServer(): McpServer {
       );
       const summary = summarizeTimeline(timeline);
       const tideInfo = extractTideInfo(tideData, targetDate);
+      const windowAnalysis = buildTimeWindows(timeline, tideInfo);
 
       const payload = {
         spot: target,
         date: targetDate,
         timezone: "Asia/Tokyo",
         summary,
+        time_window_basis: windowAnalysis.basis,
+        best_window: windowAnalysis.best_window,
+        time_windows: windowAnalysis.time_windows,
         tide: tideInfo,
         timeline,
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
@@ -1159,25 +1350,7 @@ function createMcpServer(): McpServer {
         })
       );
 
-      results.sort((a, b) => {
-        const rankA = COMFORT_RANK[a.comfort.level] ?? 99;
-        const rankB = COMFORT_RANK[b.comfort.level] ?? 99;
-        if (rankA !== rankB) return rankA - rankB;
-
-        const windCmp = compareNullableAsc(
-          a.max_wind_speed_ms,
-          b.max_wind_speed_ms
-        );
-        if (windCmp !== 0) return windCmp;
-
-        const waveCmp = compareNullableAsc(a.max_wave_height_m, b.max_wave_height_m);
-        if (waveCmp !== 0) return waveCmp;
-
-        return compareNullableAsc(
-          a.max_precipitation_probability_pct,
-          b.max_precipitation_probability_pct
-        );
-      });
+      results.sort(compareConditionSummaries);
 
       const ranking = results.map((item, idx) => ({
         rank: idx + 1,
